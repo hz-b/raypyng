@@ -31,7 +31,7 @@ def ensure_source(sim: Simulate, source: ObjectElement = None) -> ObjectElement:
             )
         return source
 
-    for oe in sim.rml.beamline.children():
+    for oe in sim.rml.beamline.objects():
         if hasattr(oe, "photonEnergy"):
             return oe
     raise AttributeError("I did not find the source")
@@ -79,6 +79,6 @@ def set_beamline_toggle(sim: Simulate, method_name: str, property_name: str, val
         getattr(sim, method_name)(value)
         return
 
-    for oe in sim.rml.beamline.children():
+    for oe in sim.rml.beamline.objects():
         if hasattr(oe, property_name):
             setattr(oe, property_name, value)

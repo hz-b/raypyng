@@ -47,7 +47,7 @@ class Handler(handler.ContentHandler):
         if name in self._known_classes.keys():
             element = self._known_classes[name](name, attrs, parent=parent)
         else:
-            element = XmlElement(name, attrs, paren=parent)
+            element = XmlElement(name, attrs, parent=parent)
         # and add it to the known element list
         parent.add_child(element)
         self.elements.append(element)

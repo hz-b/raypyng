@@ -31,7 +31,7 @@ def _slope_group_for_element(element: ObjectElement):
 
 def _slope_groups(beamline) -> OrderedDict:
     groups = OrderedDict()
-    for element in beamline.children():
+    for element in beamline.objects():
         group = _slope_group_for_element(element)
         if group:
             groups[element.resolvable_name()] = group

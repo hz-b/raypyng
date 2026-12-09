@@ -26,7 +26,7 @@ class BeamWaist(SimulationRecipe):
         self.source = ensure_source(sim, self.source)
         params.append({self.source.photonEnergy: self.energy})
 
-        for oe in sim.rml.beamline.children():
+        for oe in sim.rml.beamline.objects():
             for par in oe:
                 try:
                     params.append({par.reflectivityType: 0})
@@ -35,7 +35,7 @@ class BeamWaist(SimulationRecipe):
         return params
 
     def exports(self, sim: Simulate):
-        return [{oe: ["RawRaysOutgoing"]} for oe in sim.rml.beamline.children()]
+        return [{oe: ["RawRaysOutgoing"]} for oe in sim.rml.beamline.objects()]
 
     def simulation_name(self, sim: Simulate):
         return self.sim_folder or "Beamwaist"

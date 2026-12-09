@@ -93,7 +93,7 @@ def build_tables(rml_path: str | Path) -> pd.DataFrame:
     rml = RMLFile(None, template=str(rml_path))
     rows: list[list[str]] = []
 
-    for element in rml.beamline.children():
+    for element in rml.beamline.objects():
         rows.append(
             [
                 element.get_attribute("name") or NOT_AVAILABLE,

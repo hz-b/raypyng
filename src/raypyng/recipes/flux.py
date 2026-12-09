@@ -35,7 +35,7 @@ class Flux(SimulationRecipe):
         params.append({self.source.photonEnergy: self.energy_range})
         params.extend(self.args)
 
-        for oe in sim.rml.beamline.children():
+        for oe in sim.rml.beamline.objects():
             if hasattr(oe, "reflectivityType"):
                 params.append({oe.reflectivityType: 1})
         return params
