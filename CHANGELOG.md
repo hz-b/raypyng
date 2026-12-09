@@ -1,6 +1,23 @@
 # Change Log
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- RML 2.0 files written by the current RAY-UI development version can be read, edited and written. The same code reads RML 1.x files; there is no version switch.
+  - Parameters are found both as direct `<param>` children and inside the chapters `placement`, `opticalSurfaceProperties` and `opticalSourceProperties`. An ID in two places raises `AmbiguousParameterError`.
+  - `<group>` elements are parsed as `GroupElement`. `beamline.objects()` returns all objects in trace order (depth-first through groups); `beamline.<name>` also finds objects inside groups.
+  - `numberRays` is read from `<lab><tracing>` when present. A source's `numberRays` is an alias for this central value, as in RAY-UI. `RMLFile.number_rays()`, `RMLFile.sources()` and `RMLFile.version` were added.
+
+### Changed
+- All beamline loops (simulation toggles, recipes, inspect, rayx pre-update, postprocessing) use `beamline.objects()`, so group members are included.
+- Parameter paths no longer contain chapters or groups (`lab.beamline.Toroid.grazingIncAngle`). The central ray count is `lab.tracing.numberRays`; its parameter file is `input_param_tracing_numberRays.dat`.
+- Scanning a derived `world*` parameter raises `ValueError`: RAY-UI recalculates these readouts.
+
+### Fixed
+- Name lookups no longer fail with `KeyError` when a beamline or object has children without a name or ID (for example `<motion>` or a parameter chapter).
+- Unknown XML elements now keep their parent, so their full path is complete.
+
 ## [2.0.0] - 3-July-2026
 
 ### Added

@@ -65,13 +65,13 @@ def read_grating_params(rml_path: str | Path) -> list[dict]:
 
     # Find photon energy from source element
     energy_ev: float | None = None
-    for oe in rml.beamline.children():
+    for oe in rml.beamline.objects():
         if hasattr(oe, "numberRays"):
             energy_ev = _float_param(oe, "photonEnergy")
             break
 
     gratings = []
-    for oe in rml.beamline.children():
+    for oe in rml.beamline.objects():
         if oe["type"] not in ("PlaneGrating", "Plane Grating"):
             continue
 
@@ -268,7 +268,7 @@ def elements_after_first_grating(rml_path: str | Path) -> set[str]:
         Empty set if no PlaneGrating is found.
     """
     rml = RMLFile(str(rml_path))
-    elements = list(rml.beamline.children())
+    elements = list(rml.beamline.objects())
     grating_idx = next(
         (i for i, oe in enumerate(elements) if oe["type"] in ("PlaneGrating", "Plane Grating")),
         None,

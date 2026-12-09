@@ -59,7 +59,7 @@ class XmlElement:
         Returns:
             str: path of the xml object
         """
-        if self._parent is None:
+        if self._parent is None or self._parent.is_root:
             return self.resolvable_name()
         else:
             return self._parent.get_full_path() + "." + self.resolvable_name()
@@ -202,12 +202,18 @@ class XmlAttributedNameElement(XmlElement):
         Returns:
             _type_: _description_
         """
-        children_names = [x._attributes[self._name_attribute] for x in self._children]
+        children_names = [
+            x._attributes[self._name_attribute]
+            for x in self._children
+            if self._name_attribute in x._attributes
+        ]
         return children_names
 
     def __getattr__(self, key):
+        # Children without the name attribute (e.g. <motion> in a beamline or a
+        # parameter chapter in an object) cannot be addressed by name.
         matching_children = [
-            x for x in self._children if x._attributes[self._name_attribute] == key
+            x for x in self._children if x._attributes.get(self._name_attribute) == key
         ]
         if matching_children:
             if len(matching_children) == 1:

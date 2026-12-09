@@ -175,7 +175,7 @@ class PostProcess:
         extract_bw_from_source inside postprocess_RawRays.
         """
         s = RMLFile(rml_filename)
-        for oe in s.beamline.children():
+        for oe in s.beamline.objects():
             if hasattr(oe, "numberRays"):
                 source = oe
                 break

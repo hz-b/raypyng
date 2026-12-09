@@ -217,6 +217,11 @@ class SimulationParams:
         for key, value in param.items():
             if not isinstance(key, ParamElement):
                 raise TypeError(f"Keys must be ParamElement instances, found {type(key)}")
+            if key.is_readout():
+                raise ValueError(
+                    f"{key.get_full_path()} is a derived readout that RAY-UI recalculates; "
+                    "scan the mounting or motion parameters instead"
+                )
             self._validate_value_type(param, value, key)
 
     def _validate_value_type(self, param, value, key):
@@ -648,7 +653,7 @@ class Simulate:
 
     def _validate_undulator_table(self, value):
         # check that source is not Dipole or Undulator File
-        for oe in self._rml.beamline.children():
+        for oe in self._rml.beamline.objects():
             if hasattr(oe, "numberRays"):
                 if oe["type"] == "Dipole" or oe["type"] == "Undulator File":
                     raise Exception(
@@ -859,7 +864,7 @@ class Simulate:
             dir (str): the folder where to save the parameters
         """
         for i, p in enumerate(self.sp.ind_par):
-            filename = str(p.get_full_path().removeprefix("lab.beamline."))
+            filename = str(p.get_full_path().removeprefix("lab.beamline.").removeprefix("lab."))
             filename = "input_param_" + filename.replace(".", "_")
             filename += ".dat"
             filepath = os.path.join(dir, filename)
@@ -869,7 +874,7 @@ class Simulate:
                     f.write(f"{item}\n")
 
         for i, p in enumerate(self.sp.dep_par):
-            filename = str(p.get_full_path().removeprefix("lab.beamline."))
+            filename = str(p.get_full_path().removeprefix("lab.beamline.").removeprefix("lab."))
             filename = "input_param_" + filename.replace(".", "_")
             filename += ".dat"
             filepath = os.path.join(dir, filename)
@@ -1685,7 +1690,7 @@ class Simulate:
         self._print_simulations_info()
 
     def _find_source_with_number_rays(self):
-        for oe in self._rml.beamline.children():
+        for oe in self._rml.beamline.objects():
             if hasattr(oe, "numberRays"):
                 return oe
         return None
@@ -2134,7 +2139,7 @@ class Simulate:
             value (bool, optional): If :code:`True` the reflectivity is switched on,
                                            if :code:`False` the reflectivity is switched off.
         """
-        for oe in self.rml.beamline.children():
+        for oe in self.rml.beamline.objects():
             if hasattr(oe, "reflectivityType"):
                 oe.reflectivity_enabled = value
 
@@ -2146,7 +2151,7 @@ class Simulate:
             value (bool, optional): If `True` the slope errors are switched on,
                                            if `False` the slope errors are switched off.
         """
-        for oe in self.rml.beamline.children():
+        for oe in self.rml.beamline.objects():
             if hasattr(oe, "slopeError"):
                 oe.slope_error_enabled = slope_errors
 
@@ -2161,7 +2166,7 @@ class Simulate:
         Returns:
             None
         """
-        for oe in self.rml.beamline.children():
+        for oe in self.rml.beamline.objects():
             if hasattr(oe, "alignmentError"):
                 oe.alignment_error_enabled = value
 
