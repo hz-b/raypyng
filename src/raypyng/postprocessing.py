@@ -1,4 +1,5 @@
 import os
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -497,7 +498,8 @@ class PostProcess:
 
         This functions reads all the temporary files created by :code:`self.postprocess_RawRays()`
         saves one file for each exported element in dir_path, and deletes the temporary files.
-        If more than one round of simulations was done, the values are averaged.
+        Numeric values are averaged over the rounds present for each simulation and export.
+        Each output row retains its simulation number and the number of contributing repeats.
 
         Args:
             dir_path (str, optional): The path to the folder to cleanup. Defaults to None.
@@ -513,16 +515,6 @@ class PostProcess:
             seen.add(export_pair)
             unique_export_pairs.append(export_pair)
 
-        expected_simulations = len(
-            {
-                self._extract_sim_index(path)
-                for path in self._list_files(
-                    os.path.join(dir_path, "round_0"),
-                    contain_str=".rml",
-                )
-                if self._extract_sim_index(path) is not None
-            }
-        )
         # Issue J: scan each round directory once upfront instead of P×R times
         round_entries: dict[int, dict[str, str]] = {}
         for rnd in range(repeat):
@@ -532,62 +524,68 @@ class PostProcess:
             except FileNotFoundError:
                 round_entries[rnd] = {}
 
+        looper_path = os.path.join(dir_path, "looper.csv")
+        if os.path.isfile(looper_path):
+            expected_ids = set(pd.read_csv(looper_path, usecols=["Simulation Number"]).iloc[:, 0])
+        else:
+            expected_ids = {
+                self._extract_sim_index(name)
+                for entries in round_entries.values()
+                for name in entries
+                if name.endswith(".rml")
+            }
+
+        consumed_files = []
         missing_pairs = []
         for object_name, export_type in unique_export_pairs:
             analyzed_rays = None
+            contributions = Counter()
             suffix = object_name + "_analyzed_rays_" + export_type + self.format_saved_files
             for round in range(repeat):
                 entries = round_entries[round]
-                files = natsorted(
-                    [path for name, path in entries.items() if suffix in name],
-                    alg=ns.IGNORECASE,
-                )
-                # Issue I: collect frames per round, then concat once (avoids O(N²) copies)
                 round_frames = []
-                for f in files:
-                    sim_index = self._extract_sim_index(f)
-                    if sim_index is None or sim_index >= expected_simulations:
+                for sim_index in expected_ids:
+                    f = entries.get(f"{sim_index}_{suffix}")
+                    if f is None:
                         continue
                     tmp = pd.read_csv(f)
+                    if len(tmp) != 1:
+                        raise ValueError(f"Expected one analyzed row in {f}, found {len(tmp)}")
                     tmp["_sim_index"] = sim_index
                     tmp.set_index("_sim_index", inplace=True)
                     round_frames.append(tmp)
-                    os.remove(f)
+                    contributions[sim_index] += 1
+                    consumed_files.append(f)
 
                 if not round_frames:
                     continue
 
                 round_df = pd.concat(round_frames, axis=0)
 
-                if round == 0:
+                if analyzed_rays is None:
                     analyzed_rays = round_df
-                else:
-                    if analyzed_rays is None:
-                        analyzed_rays = round_df
-                    else:
-                        common_idx = analyzed_rays.index.intersection(round_df.index)
-                        new_idx = round_df.index.difference(analyzed_rays.index)
-                        numeric_cols = analyzed_rays.select_dtypes(include="number").columns
-                        if len(common_idx):
-                            analyzed_rays.loc[common_idx, numeric_cols] += round_df.loc[
-                                common_idx, numeric_cols
-                            ].to_numpy()
-                        if len(new_idx):
-                            analyzed_rays = pd.concat(
-                                [analyzed_rays, round_df.loc[new_idx]], axis=0
-                            )
+                    continue
+                common_idx = analyzed_rays.index.intersection(round_df.index)
+                new_idx = round_df.index.difference(analyzed_rays.index)
+                numeric_cols = analyzed_rays.select_dtypes(include="number").columns
+                if len(common_idx):
+                    analyzed_rays.loc[common_idx, numeric_cols] += round_df.loc[
+                        common_idx, numeric_cols
+                    ]
+                if len(new_idx):
+                    analyzed_rays = pd.concat([analyzed_rays, round_df.loc[new_idx]])
 
             if analyzed_rays is None:
                 missing_pairs.append((object_name, export_type))
                 continue
 
-            # Issue H: divide numeric columns by repeat — vectorised, no row-wise apply
+            counts = pd.Series(contributions)
             numeric_cols = analyzed_rays.select_dtypes(include="number").columns
-            analyzed_rays[numeric_cols] /= repeat
-
-            analyzed_rays = analyzed_rays.sort_index().reset_index(drop=True)
+            analyzed_rays[numeric_cols] = analyzed_rays[numeric_cols].div(counts, axis="index")
+            analyzed_rays["Contributing repeats"] = counts
+            analyzed_rays.index.name = "Simulation Number"
             fn = os.path.join(dir_path, object_name + "_" + export_type + ".csv")
-            analyzed_rays.to_csv(f"{fn}")
+            analyzed_rays.sort_index().to_csv(fn)
 
         if missing_pairs:
             missing_text = "\n".join(f"- {obj}_{exp}" for obj, exp in missing_pairs)
@@ -595,6 +593,9 @@ class PostProcess:
                 "Missing analyzed ray export file(s) for configured sim.exports:\n"
                 f"{missing_text}"
             )
+
+        for path in consumed_files:
+            os.remove(path)
 
 
 class PostProcessAnalyzed:

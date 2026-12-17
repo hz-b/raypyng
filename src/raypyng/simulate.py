@@ -1574,7 +1574,12 @@ class Simulate:
             res = pd.read_csv(oe_path, comment=None, header=0, index_col=False)
             # Manually remove the '#' from the first column name
             res.columns = [col.replace("#", "").strip() for col in res.columns]
-            res_combined = pd.concat([looper, res], axis=1)
+            res_combined = looper.merge(
+                res, on="Simulation Number", how="left", validate="one_to_one"
+            )
+            res_combined["Contributing repeats"] = (
+                res_combined["Contributing repeats"].fillna(0).astype(int)
+            )
             res_combined = res_combined.loc[:, ~res_combined.columns.str.contains("^Unnamed")]
             res_combined.to_csv(os.path.join(self.sim_path, f"{export}_{in_out}.csv"))
             # Issue E: cache columns so _write_analysis_metadata_file avoids a re-read
@@ -1661,6 +1666,7 @@ class Simulate:
     def _unit_for_output_column(self, column_name):
         analysis_units = {
             "Simulation Number": "index",
+            "Contributing repeats": "count",
             "SourcePhotonFlux": "photons/s",
             "SourceBandwidth": "eV",
             "NumberRaysSurvived": "count",
