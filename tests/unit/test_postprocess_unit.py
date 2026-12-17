@@ -6,8 +6,11 @@ No RAY-UI installation required — all inputs are constructed in-memory.
 import numpy as np
 import pandas as pd
 import pytest
+from pathlib import Path
 
 from raypyng.postprocessing import PostProcess
+
+_RML = Path(__file__).parent.parent / "data" / "rml" / "dipole.rml"
 
 
 @pytest.fixture
@@ -15,7 +18,82 @@ def pp():
     return PostProcess()
 
 
+def test_postprocess_raw_rays_incoming_creates_analyzed_file(tmp_path):
+    raw = tmp_path / "0_Dipole-RawRaysIncoming.csv"
+    raw.write_text(
+        "sep=\t\n"
+        "Dipole_RN\tDipole_RS\tDipole_RO\tDipole_OX\tDipole_OY\tDipole_OZ\t"
+        "Dipole_DX\tDipole_DY\tDipole_DZ\tDipole_EN\tDipole_PL\n"
+        "#\t#\t#\tmm\tmm\tmm\tmm\tmm\tmm\teV\tmm\n"
+        "0\t1\t1\t0\t0\t0\t0\t0\t1\t500\t0\n",
+        encoding="utf-8",
+    )
+
+    PostProcess().postprocess_RawRays(
+        "Dipole",
+        "RawRaysIncoming",
+        str(tmp_path),
+        "0_",
+        str(_RML),
+        suffix="RawRaysIncoming",
+    )
+
+    analyzed = tmp_path / "0_Dipole_analyzed_rays_RawRaysIncoming.dat"
+    assert analyzed.is_file()
+
+    # Existence alone is not enough: postprocess_RawRays falls back to writing NaN
+    # for every field when the analysis raises, so assert the values are real.
+    res = pd.read_csv(analyzed)
+    assert res.loc[0, "NumberRaysSurvived"] == 1
+    assert not np.isnan(res.loc[0, "PhotonEnergy"])
+
+
+def test_postprocess_raw_rays_skips_units_row(tmp_path):
+    """The '#  #  mm  eV' units row must not be counted as a ray.
+
+    RAY-UI writes it as the third preamble line.  A loader that ingests it both
+    inflates NumberRaysSurvived and turns every column into object dtype, which
+    would silently NaN out the whole analysis.
+    """
+    raw = tmp_path / "0_Dipole-RawRaysIncoming.csv"
+    raw.write_text(
+        "sep=\t\n"
+        "Dipole_RN\tDipole_RS\tDipole_RO\tDipole_OX\tDipole_OY\tDipole_OZ\t"
+        "Dipole_DX\tDipole_DY\tDipole_DZ\tDipole_EN\tDipole_PL\n"
+        "#\t#\t#\tmm\tmm\tmm\tmm\tmm\tmm\teV\tmm\n"
+        "0\t1\t1\t0\t0\t0\t0\t0\t1\t500\t0\n"
+        "1\t1\t1\t0\t0\t0\t0\t0\t1\t500\t0\n"
+        "2\t1\t1\t0\t0\t0\t0\t0\t1\t500\t0\n",
+        encoding="utf-8",
+    )
+
+    PostProcess().postprocess_RawRays(
+        "Dipole",
+        "RawRaysIncoming",
+        str(tmp_path),
+        "0_",
+        str(_RML),
+        suffix="RawRaysIncoming",
+    )
+
+    res = pd.read_csv(tmp_path / "0_Dipole_analyzed_rays_RawRaysIncoming.dat")
+    # Three data rows, not four -- the units row is preamble, not a ray.
+    assert res.loc[0, "NumberRaysSurvived"] == 3
+
+
 # ── _extract_intensity ────────────────────────────────────────────────────────
+
+
+def test_extract_intensity_dataframe_rowcount(pp):
+    """DataFrame without a _W column → row count (postprocess_RawRays' input type)."""
+    df = pd.DataFrame({"El_OX": np.zeros(7), "El_OY": np.zeros(7)})
+    assert pp._extract_intensity(df) == 7
+
+
+def test_extract_intensity_dataframe_weight_column(pp):
+    """DataFrame with a _W column → sum of weights."""
+    df = pd.DataFrame({"El_OX": np.zeros(3), "El_W": [10.0, 15.5, 17.0]})
+    assert abs(pp._extract_intensity(df) - 42.5) < 1e-9
 
 
 def test_extract_intensity_rowcount(pp):

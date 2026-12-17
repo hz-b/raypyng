@@ -448,8 +448,15 @@ class Simulate:
         self.overwrite_rml = True  # Overwrite RML files
         self._sim_folder = None  # Simulation folder name
         self.batch_size = 50
-        self._simulation_timeout = 20.0  # max idle secs; updated live in _wait_for_simulation_batch
+        # Bootstrap idle window.  This must be generous: it is the only window
+        # available before the first simulation reports in, and the adaptive
+        # value below can never be learned if the batch is torn down first.
+        # Heavy runs (500k rays) need minutes per simulation.
+        self._simulation_timeout = (
+            300.0  # max idle secs; updated live in _wait_for_simulation_batch
+        )
         self._batch_number = None
+        self._rayui_baseline_pids = set()
 
         self._simulation_name = None  # Custom simulation name
         self._exports = []  # Files to export after simulation
@@ -1016,6 +1023,35 @@ class Simulate:
                 return False
         return True
 
+    def _round_progress_fingerprint(self, repeat):
+        """Return a fingerprint of the round folder's on-disk output.
+
+        RAY-UI streams large ``RawRays*`` exports to disk over many seconds.  A
+        batch whose futures have not returned yet is not necessarily stalled:
+        the workers may still be tracing or writing.  Comparing this
+        fingerprint between polls tells us whether real progress is happening,
+        so the idle timeout measures genuine inactivity rather than merely
+        "no future has returned yet".
+        """
+        fingerprint = {}
+        sim_path = getattr(self, "sim_path", None)
+        if not sim_path:
+            return fingerprint
+        folder = os.path.join(sim_path, "round_" + str(repeat))
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    if not entry.is_file():
+                        continue
+                    try:
+                        stat = entry.stat()
+                    except OSError:
+                        continue
+                    fingerprint[entry.name] = (stat.st_size, stat.st_mtime)
+        except OSError:
+            return fingerprint
+        return fingerprint
+
     def _is_simulation_missing(self, sim_index, repeat):
         """
         Checks if a simulation is missing based on the existence of its export files.
@@ -1314,6 +1350,7 @@ class Simulate:
         total_simulations = self.sp._calc_number_sim() * self.repeat
         self.simulations_checked = False
         self._executor_has_unfinished_futures = False
+        self._rayui_baseline_pids = self._rayui_process_pids()
 
         pbar = self._initialize_progress_bar(total_simulations, description="Simulations Completed")
         self._seed_progress_bar_eta(pbar)
@@ -1384,6 +1421,18 @@ class Simulate:
             return True
         return any(marker in name or marker in cmdline for marker in rayui_markers)
 
+    @classmethod
+    def _rayui_process_pids(cls):
+        """Return current Ray-UI/Xvfb PIDs for run-scoped cleanup tracking."""
+        pids = set()
+        for proc in psutil.process_iter(["pid", "name", "cmdline"]):
+            try:
+                if cls._is_rayui_or_xvfb_process(proc):
+                    pids.add(proc.pid)
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                continue
+        return pids
+
     def cleanup_child_processes(self):
         """Clean up leftover RAY-UI and Xvfb processes.
 
@@ -1417,6 +1466,22 @@ class Simulate:
 
         # Now target specific Xvfb processes with display numbers higher than 3000
         for proc in psutil.process_iter(["pid", "name", "cmdline"]):
+            if proc.pid in self._rayui_baseline_pids:
+                continue
+            if self._is_rayui_or_xvfb_process(proc):
+                try:
+                    if not announced_cleanup:
+                        print("Terminating leftover RAY-UI processes...")
+                        announced_cleanup = True
+                    proc.terminate()
+                    proc.wait(timeout=3)
+                except psutil.NoSuchProcess:
+                    continue
+                except psutil.TimeoutExpired:
+                    if sys.platform != "darwin":
+                        with suppress(psutil.NoSuchProcess):
+                            proc.kill()
+                continue
             if "Xvfb" in proc.info["name"]:
                 cmdline = proc.info["cmdline"]
                 if len(cmdline) > 1:
@@ -1790,6 +1855,7 @@ class Simulate:
         """
         simulations_durations = []  # Track durations of all simulations for average calculation
         self._simulations_duration_total = 0.0  # Issue F: running sum, avoids O(N) sum() per tick
+        self._executor_has_unfinished_futures = False
         executor = None
         rerun_missing = False
         rerun_pbar = None
@@ -1884,9 +1950,12 @@ class Simulate:
         if missing_count >= 1:
             self.logger.warning(f"{missing_count} simulation(s) still missing after retry")
             noun = "simulation" if missing_count == 1 else "simulations"
-            print(
-                f"\nRetry incomplete: {missing_count} {noun} still missing.",
-                flush=True,
+            missing_text = ", ".join(
+                f"round {item['round']}, simulation {item['sim_number']}" for item in missing_sim
+            )
+            raise RuntimeError(
+                f"Retry incomplete: {missing_count} {noun} still missing ({missing_text}). "
+                "Required simulation exports were not produced."
             )
         elif self.simulations_checked:
             print(
@@ -1964,6 +2033,20 @@ class Simulate:
         max_idle_secs = self._simulation_timeout  # 300 s seed; replaced once first sim reports in
         timed_out_futures = []
 
+        # Round folders touched by this batch, used for on-disk progress checks.
+        batch_rounds = set()
+        for sim in simulation_params_batch:
+            try:
+                _, exp_list = sim
+                batch_rounds.add(int(re.findall(r"(?<=round_)\d+", exp_list[0][-2])[0]))
+            except (IndexError, ValueError, TypeError):
+                continue
+
+        def progress_snapshot():
+            return {round_n: self._round_progress_fingerprint(round_n) for round_n in batch_rounds}
+
+        last_progress_snapshot = progress_snapshot()
+
         while pending:
             done, pending = wait(pending, timeout=5.0, return_when=FIRST_COMPLETED)
             for future in done:
@@ -1990,13 +2073,25 @@ class Simulate:
                     raise
 
             if pending and (time.monotonic() - last_completion) >= max_idle_secs:
+                # No future has returned, but the workers may still be tracing or
+                # streaming a large export to disk.  Only treat this as a stall if
+                # nothing on disk changed either.
+                snapshot = progress_snapshot()
+                if snapshot != last_progress_snapshot:
+                    last_progress_snapshot = snapshot
+                    last_completion = time.monotonic()
+                    self.logger.info(
+                        "Idle window elapsed but round output is still growing; "
+                        "resetting idle clock (%s future(s) pending)",
+                        len(pending),
+                    )
+                    continue
                 idle = time.monotonic() - last_completion
                 self.logger.warning(
-                    f"No batch completion reported for {idle:.0f}s; "
+                    f"No batch completion reported for {idle:.0f}s and no on-disk progress; "
                     f"{len(pending)} future(s) still pending (threshold {max_idle_secs:.0f}s)"
                 )
                 timed_out_futures = list(pending)
-                pending = set()
                 break
 
         if timed_out_futures:
@@ -2004,6 +2099,35 @@ class Simulate:
             self.logger.info(
                 f"Marking executor as having {len(timed_out_futures)} unfinished futures"
             )
+            # An idle timeout is only a stall warning.  Workers may have finished
+            # tracing/exporting in RAY-UI and still be doing postprocessing or
+            # runner teardown.  Give them another full timeout window before
+            # classifying them as genuinely stuck and terminating their pool.
+            grace_deadline = time.monotonic() + max(60.0, max_idle_secs)
+            while timed_out_futures and time.monotonic() < grace_deadline:
+                done, _ = wait(set(timed_out_futures), timeout=2.0, return_when=FIRST_COMPLETED)
+                if not done:
+                    continue
+                remaining = []
+                for future in done:
+                    try:
+                        sim_duration, rml_filename = future.result()
+                        simulations_durations.append(sim_duration)
+                        self._simulations_duration_total += sim_duration
+                        remaining_simulations -= 1
+                        self._update_progress_bar(simulations_durations, pbar)
+                        self.logger.info("Completed during timeout grace period: %s", rml_filename)
+                    except Exception as e:
+                        self.logger.warning("Future failed during timeout grace period: %s", e)
+                        self._advance_progress_bar_for_failure(simulations_durations, pbar)
+                        raise
+                done_ids = {id(future) for future in done}
+                remaining = [future for future in timed_out_futures if id(future) not in done_ids]
+                timed_out_futures = remaining
+
+            if not timed_out_futures:
+                self._executor_has_unfinished_futures = False
+
             for future in timed_out_futures:
                 future.cancel()
             missing_sims = []
@@ -2022,7 +2146,7 @@ class Simulate:
             n_missing = len(missing_sims)
             found_simulations = set()
             if missing_sims:
-                idle_threshold = max(10.0, max_idle_secs / 4)
+                idle_threshold = max(60.0, max_idle_secs / 4)
                 self.logger.info(
                     "Still waiting for %s sim(s) to finish. "
                     "This can be normal for longer runs; checking the output files...",
@@ -2050,9 +2174,19 @@ class Simulate:
                             still_missing.append((sim_n, round_n, sim_file))
                     missing_sims = still_missing
                     if missing_sims and (time.monotonic() - last_progress) >= idle_threshold:
+                        snapshot = progress_snapshot()
+                        if snapshot != last_progress_snapshot:
+                            last_progress_snapshot = snapshot
+                            last_progress = time.monotonic()
+                            self.logger.info(
+                                "Still no analyzed output, but round files are growing; "
+                                "continuing to wait for %s sim(s)",
+                                len(missing_sims),
+                            )
+                            continue
                         self.logger.warning(
                             f"Giving up: {len(missing_sims)} sims idle for "
-                            f"{time.monotonic() - last_progress:.0f}s"
+                            f"{time.monotonic() - last_progress:.0f}s with no on-disk progress"
                         )
                         break
                 found = n_missing - len(missing_sims)
@@ -2228,7 +2362,7 @@ def run_rml_func_rayx(parameters):
         api.load(rml_filename)
         api.trace()
         for export_params in exports:
-            api.export(*export_params)
+            api.export(*export_params, timeout=60)
         if raypyng_analysis:
             for export_params in exports:
                 element_name = export_params[0]
@@ -2245,6 +2379,7 @@ def run_rml_func_rayx(parameters):
                     undulator_table=undulator_table,
                     efficiency=eff,
                 )
+            _validate_analyzed_exports(exports, rml_filename)
     except Exception as e:
         print(f"ERROR! Got exception while processing {rml_filename}: {e}", flush=True)
         raise
@@ -2322,7 +2457,7 @@ def run_rml_func(parameters):
             except Exception as e:
                 print(f"WARNING! graxpy efficiency failed for {rml_filename}: {e}")
         for export_params in exports:
-            api.export(*export_params)
+            api.export(*export_params, timeout=60)
         if raypyng_analysis:
             for export_params in exports:
                 element_name = export_params[0]
@@ -2339,6 +2474,7 @@ def run_rml_func(parameters):
                     undulator_table=undulator_table,
                     efficiency=eff,
                 )
+            _validate_analyzed_exports(exports, rml_filename)
     except Exception as e:
         print(f"ERROR! Got exception while processing {rml_filename}: {e}", flush=True)
         raise
@@ -2352,3 +2488,21 @@ def run_rml_func(parameters):
     et = time.time()
     simulation_duration = et - st
     return simulation_duration, rml_filename
+
+
+def _validate_analyzed_exports(exports, rml_filename):
+    """Fail the worker before returning if postprocessing did not create its outputs."""
+    missing = []
+    for element, export_type, directory, sim_prefix in exports:
+        analyzed = os.path.join(
+            directory,
+            f"{sim_prefix}{element}_analyzed_rays_{export_type}.dat",
+        )
+        if not os.path.exists(analyzed):
+            raw = os.path.join(directory, f"{sim_prefix}{element}-{export_type}.csv")
+            missing.append(f"{analyzed} (raw export: {raw})")
+    if missing:
+        raise FileNotFoundError(
+            f"Worker completed RML but missing analyzed export(s) for {rml_filename}:\n"
+            + "\n".join(f"- {path}" for path in missing)
+        )

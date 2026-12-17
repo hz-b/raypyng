@@ -1,6 +1,14 @@
 # Change Log
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Fixed
+- Prevent long, active parallel RAY-UI runs from being mistaken for stalled batches, and report missing analyzed exports after retries.
+- Handle delayed RAY-UI export replies and export paths containing spaces.
+- Read source properties from both legacy and current RAY-UI RML layouts during raw-ray postprocessing.
+- Parse raw-ray CSV units rows correctly and retain numeric postprocessing results.
+
 ## [2.0.0] - 3-July-2026
 
 ### Added

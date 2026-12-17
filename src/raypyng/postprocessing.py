@@ -1,13 +1,12 @@
 import os
-import warnings
 from pathlib import Path
+from xml.etree import ElementTree
 
 import numpy as np
 import pandas as pd
 from natsort import natsorted, ns
 
 from .diodes import AXUVDiode, GaASPDiode
-from .rml import RMLFile
 
 
 class RayProperties:
@@ -153,14 +152,22 @@ class PostProcess:
             return np.nan
         return self._extract_fwhm(divergence)
 
-    def _extract_intensity(self, rays: np.array):
+    def _extract_intensity(self, rays):
         """Return the effective ray count.
 
         For rayx exports the per-ray |E|² weight column ({element}_W) is present
         and its sum gives the intensity-weighted equivalent of NumberRaysSurvived,
         already normalised to the source ray count.  For RAY-UI exports (no weight
         column) we fall back to a simple row count.
+
+        Accepts either a pandas DataFrame (what postprocess_RawRays loads) or a
+        numpy structured/plain array.
         """
+        if isinstance(rays, pd.DataFrame):
+            for col in rays.columns:
+                if col.endswith("_W"):
+                    return float(rays[col].sum())
+            return rays.shape[0]
         if rays.dtype.names:
             for col in rays.dtype.names:
                 if col.endswith("_W"):
@@ -168,27 +175,32 @@ class PostProcess:
         return rays.shape[0]
 
     def _extract_source_properties(self, rml_filename):
-        """Parse the RML file once and return (flux, nrays, energy, bandwidth).
+        """Read source properties from legacy and current RAY-UI RML layouts."""
+        root = ElementTree.parse(rml_filename).getroot()
+        source = next(
+            oe
+            for oe in root.findall("./beamline/object")
+            if oe.find(".//param[@id='photonEnergy']") is not None
+        )
 
-        Replaces three separate RMLFile parses that were previously issued by
-        extract_nrays_from_source, extract_energy_from_source, and
-        extract_bw_from_source inside postprocess_RawRays.
-        """
-        s = RMLFile(rml_filename)
-        for oe in s.beamline.children():
-            if hasattr(oe, "numberRays"):
-                source = oe
-                break
-        nrays = float(source.numberRays.cdata)
+        def source_param(param_id):
+            return source.find(f".//param[@id='{param_id}']")
+
+        nrays_param = source_param("numberRays")
+        if nrays_param is None:
+            nrays_param = root.find("./tracing/param[@id='numberRays']")
+        nrays = float(nrays_param.text)
         try:
-            flux = float(source.photonFlux.cdata)
-        except (ValueError, AttributeError):
+            flux = float(source_param("photonFlux").text)
+        except (ValueError, AttributeError, TypeError):
             flux = np.nan
-        energy = float(source.photonEnergy.cdata)
-        if source.energySpreadType.comment in ("whiteband", "white band"):
-            bandwidth = float(source.energySpread.cdata)
-            if hasattr(source, "energySpreadUnit"):
-                if source.energySpreadUnit.comment == "%":
+        energy = float(source_param("photonEnergy").text)
+        spread_type = source_param("energySpreadType")
+        if spread_type is not None and spread_type.get("comment") in ("whiteband", "white band"):
+            bandwidth = float(source_param("energySpread").text)
+            spread_unit = source_param("energySpreadUnit")
+            if spread_unit is not None:
+                if spread_unit.get("comment") == "%":
                     bandwidth = energy * bandwidth / 100
                 else:
                     bandwidth = np.nan
@@ -273,9 +285,17 @@ class PostProcess:
         filename = os.path.join(
             dir_path, sim_number + exported_element + "-" + exported_object + ".csv"
         )
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            rays = np.genfromtxt(filename, dtype=float, delimiter="\t", names=True, skip_header=1)
+        # RAY-UI exports carry a three-line preamble: a "sep=<TAB>" hint, the column
+        # names, and a units row ("#  #  #  mm  mm ... eV").  ``comment="#"`` drops
+        # the units row -- np.genfromtxt used to do this only as a side effect of its
+        # default comments='#'.  Without it pandas reads that row as strings, turns
+        # every column into object dtype, and the analysis below silently NaNs out.
+        try:
+            rays = pd.read_csv(filename, sep="\t", skiprows=1, comment="#", dtype=np.float64)
+        except ValueError:
+            # Degrade the way genfromtxt did: coerce per-column instead of failing.
+            rays = pd.read_csv(filename, sep="\t", skiprows=1, comment="#")
+            rays = rays.apply(pd.to_numeric, errors="coerce")
         ray_properties = RayProperties(undulator_table=undulator_table)
         # account for the case that no rays survived
         try:
@@ -372,11 +392,11 @@ class PostProcess:
                             self.gaasp_diode.convert_photons_to_amp(energy, photon_flux)
                         )
 
-        except Exception:
-            # print(f'error: {e}')
-            # traceback.print_exc()
-            # tb_str = traceback.format_exc()
-            # print(tb_str)
+        except Exception as e:
+            # Behaviour is unchanged -- every field falls back to NaN and the .dat is
+            # still written -- but say so, otherwise a parsing regression here produces
+            # NaN-filled results while the run reports success.
+            print(f"WARNING! postprocessing failed for {filename}: {e}", flush=True)
             ray_properties.df.loc[0, "SourcePhotonFlux"] = np.nan
             ray_properties.df.loc[0, "NumberRaysSurvived"] = np.nan
             ray_properties.df.loc[0, "PercentageRaysSurvived"] = np.nan
