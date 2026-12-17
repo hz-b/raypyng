@@ -36,7 +36,7 @@ def _rayui_update_rml(rml_path, ray_path=None, hide=False):
     # Temporarily force numberRays=1 so the pre-update trace is near-instant
     rml = RMLFile(rml_path)
     original_nrays = None
-    for oe in rml.beamline.children():
+    for oe in rml.beamline.objects():
         if hasattr(oe, "numberRays"):
             try:
                 original_nrays = int(float(oe.numberRays.cdata))
@@ -59,7 +59,7 @@ def _rayui_update_rml(rml_path, ray_path=None, hide=False):
     # Restore the original numberRays so rayx traces the intended ray count
     if original_nrays is not None:
         rml = RMLFile(rml_path)
-        for oe in rml.beamline.children():
+        for oe in rml.beamline.objects():
             if hasattr(oe, "numberRays"):
                 oe.numberRays.cdata = str(original_nrays)
                 break
@@ -89,7 +89,7 @@ def _patch_source_params(rml_path):
     rml = RMLFile(rml_path)
     modified = False
 
-    for oe in rml.beamline.children():
+    for oe in rml.beamline.objects():
         if not hasattr(oe, "photonEnergy"):
             continue
         try:

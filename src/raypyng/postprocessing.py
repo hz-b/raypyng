@@ -1,12 +1,12 @@
 import os
 from pathlib import Path
-from xml.etree import ElementTree
 
 import numpy as np
 import pandas as pd
 from natsort import natsorted, ns
 
 from .diodes import AXUVDiode, GaASPDiode
+from .rml import RMLFile
 
 
 class RayProperties:
@@ -176,31 +176,18 @@ class PostProcess:
 
     def _extract_source_properties(self, rml_filename):
         """Read source properties from legacy and current RAY-UI RML layouts."""
-        root = ElementTree.parse(rml_filename).getroot()
-        source = next(
-            oe
-            for oe in root.findall("./beamline/object")
-            if oe.find(".//param[@id='photonEnergy']") is not None
-        )
-
-        def source_param(param_id):
-            return source.find(f".//param[@id='{param_id}']")
-
-        nrays_param = source_param("numberRays")
-        if nrays_param is None:
-            nrays_param = root.find("./tracing/param[@id='numberRays']")
-        nrays = float(nrays_param.text)
+        s = RMLFile(rml_filename)
+        source = s.sources()[0]
+        nrays = float(s.number_rays().cdata)
         try:
-            flux = float(source_param("photonFlux").text)
-        except (ValueError, AttributeError, TypeError):
+            flux = float(source.photonFlux.cdata)
+        except (ValueError, AttributeError):
             flux = np.nan
-        energy = float(source_param("photonEnergy").text)
-        spread_type = source_param("energySpreadType")
-        if spread_type is not None and spread_type.get("comment") in ("whiteband", "white band"):
-            bandwidth = float(source_param("energySpread").text)
-            spread_unit = source_param("energySpreadUnit")
-            if spread_unit is not None:
-                if spread_unit.get("comment") == "%":
+        energy = float(source.photonEnergy.cdata)
+        if source.energySpreadType.comment in ("whiteband", "white band"):
+            bandwidth = float(source.energySpread.cdata)
+            if hasattr(source, "energySpreadUnit"):
+                if source.energySpreadUnit.comment == "%":
                     bandwidth = energy * bandwidth / 100
                 else:
                     bandwidth = np.nan
