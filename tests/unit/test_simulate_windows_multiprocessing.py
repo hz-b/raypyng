@@ -212,10 +212,19 @@ def test_wait_for_simulation_batch_updates_progress_when_late_artifact_appears(
     # The future times out; the first artifact appears during fallback polling,
     # while the second one remains missing and is left for the retry pass.
     monotonic_values = iter([0.0, 21.0, 21.0, 21.0, 21.0, 32.0])
+    fallback_clock = [1000.0]
+
+    def monotonic():
+        try:
+            return next(monotonic_values)
+        except StopIteration:
+            fallback_clock[0] += 11.0
+            return fallback_clock[0]
+
     monkeypatch.setattr(
         simulate_module.time,
         "monotonic",
-        lambda: next(monotonic_values, 32.0),
+        monotonic,
     )
     monkeypatch.setattr(simulate_module.time, "time", lambda: 102.0)
     monkeypatch.setattr(simulate_module.time, "sleep", lambda _seconds: None)
@@ -226,7 +235,7 @@ def test_wait_for_simulation_batch_updates_progress_when_late_artifact_appears(
     )
     monkeypatch.setattr(sim, "_is_simulation_missing", lambda *_args: True)
     artifact_states = iter([True, False])
-    monkeypatch.setattr(sim, "_sim_output_is_fresh", lambda *_args: next(artifact_states))
+    monkeypatch.setattr(sim, "_sim_output_is_fresh", lambda *_args: next(artifact_states, False))
 
     params = ("dummy.rml", False, False, False, None, False, None, None, False, 15, 0.1, 0.1)
     sim._wait_for_simulation_batch(
@@ -243,6 +252,107 @@ def test_wait_for_simulation_batch_updates_progress_when_late_artifact_appears(
     assert "Still waiting for 2 sim(s) to finish." not in capsys.readouterr().out
     assert any("Still waiting for 2 sim(s) to finish." in message for message in log_messages)
     assert any("updating progress" in message for message in log_messages)
+
+
+def test_round_progress_fingerprint_without_sim_path(sim):
+    """No simulation directory yet → empty fingerprint rather than an exception."""
+    sim.sim_path = None
+    assert sim._round_progress_fingerprint(0) == {}
+
+
+def test_round_progress_fingerprint_reports_size_and_mtime(sim, tmp_path):
+    round_dir = tmp_path / "round_0"
+    round_dir.mkdir()
+    (round_dir / "0_ExitSlit-RawRaysIncoming.csv").write_bytes(b"12345")
+    (round_dir / "sub").mkdir()  # directories are ignored
+    sim.sim_path = str(tmp_path)
+
+    fingerprint = sim._round_progress_fingerprint(0)
+
+    assert set(fingerprint) == {"0_ExitSlit-RawRaysIncoming.csv"}
+    size, mtime = fingerprint["0_ExitSlit-RawRaysIncoming.csv"]
+    assert size == 5
+    assert isinstance(mtime, float)
+
+    # Growth must change the fingerprint -- that is the whole progress signal.
+    (round_dir / "0_ExitSlit-RawRaysIncoming.csv").write_bytes(b"1234567890")
+    assert sim._round_progress_fingerprint(0) != fingerprint
+
+
+def test_wait_for_simulation_batch_resets_idle_clock_while_output_grows(sim, monkeypatch):
+    """A batch whose files are still growing must not be torn down.
+
+    This is the regression for the original failure: the idle window fired while
+    RAY-UI was still writing, killing the pool before any future could return.
+    "Idle" has to mean no on-disk progress, not merely no completed future.
+    """
+
+    class FakeFuture:
+        def cancel(self):
+            return True
+
+    class FakeExecutor:
+        def submit(self, func, sim_params):
+            return FakeFuture()
+
+    class FakeProgressBar:
+        total = 1
+        n = 0
+
+        def set_postfix_str(self, *_args, **_kwargs):
+            return None
+
+        def update(self, value):
+            self.n += value
+
+    log_messages = []
+    sim._engine = "ray-ui"
+    sim._batch_number = 0
+    sim._simulation_timeout = 20.0
+    sim._workers = 1
+    sim._simulations_duration_total = 0.0
+
+    def record(*args, **_kwargs):
+        log_messages.append(args[0] % args[1:] if args[1:] else args[0])
+
+    sim.logger = SimpleNamespace(info=record, warning=record)
+
+    # Always past the idle window, so only the on-disk check can keep us alive.
+    clock = {"t": 0.0}
+
+    def monotonic():
+        clock["t"] += 30.0
+        return clock["t"]
+
+    monkeypatch.setattr(simulate_module.time, "monotonic", monotonic)
+    monkeypatch.setattr(simulate_module.time, "time", lambda: 100.0)
+    monkeypatch.setattr(simulate_module.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(
+        simulate_module,
+        "wait",
+        lambda pending, timeout, return_when: (set(), set(pending)),
+    )
+    monkeypatch.setattr(sim, "_is_simulation_missing", lambda *_args: False)
+
+    # Two polls show the export growing; the third shows it settled.
+    snapshots = iter([{"f": (1, 1.0)}, {"f": (2, 2.0)}, {"f": (3, 3.0)}])
+    monkeypatch.setattr(
+        sim,
+        "_round_progress_fingerprint",
+        lambda _round: next(snapshots, {"f": (3, 3.0)}),
+    )
+
+    params = ("dummy.rml", False, False, False, None, False, None, None, False, 15, 0.1, 0.1)
+    sim._wait_for_simulation_batch(
+        simulations_durations=[],
+        simulation_params_batch=[(params, [["Dipole", "RawRaysIncoming", "round_0", "0"]])],
+        executor=FakeExecutor(),
+        pbar=FakeProgressBar(),
+    )
+
+    grew = [m for m in log_messages if "still growing" in m]
+    assert len(grew) == 2, f"expected two idle-clock resets, got {grew}"
+    assert any("no on-disk progress" in m for m in log_messages)
 
 
 class _RetryProgressBar:
@@ -297,7 +407,55 @@ def test_final_check_reports_one_retry_failure_message(sim, monkeypatch, capsys)
     sim.logger = SimpleNamespace(info=lambda *args, **kwargs: None, warning=lambda *args, **kwargs: None)
     monkeypatch.setattr(sim, "_missing_simulations_for_round", lambda _round: [7])
 
-    rerun, _pbar = sim._final_check_on_simulations_and_shutdown(_RetryProgressBar())
+    with pytest.raises(RuntimeError, match="round 0, simulation 7"):
+        sim._final_check_on_simulations_and_shutdown(_RetryProgressBar())
 
-    assert rerun is False
-    assert capsys.readouterr().out.count("Retry incomplete: 1 simulation still missing.") == 1
+    assert "Simulation completed successfully." not in capsys.readouterr().out
+
+
+def test_validate_analyzed_exports_reports_raw_and_expected_paths(tmp_path):
+    exports = [["ExitSlit", "RawRaysIncoming", str(tmp_path), "0_"]]
+
+    with pytest.raises(FileNotFoundError) as exc_info:
+        simulate_module._validate_analyzed_exports(exports, "simulation.rml")
+
+    message = str(exc_info.value)
+    assert "simulation.rml" in message
+    assert "0_ExitSlit_analyzed_rays_RawRaysIncoming.dat" in message
+    assert "0_ExitSlit-RawRaysIncoming.csv" in message
+
+
+def test_cleanup_child_processes_kills_new_orphaned_rayui_but_preserves_baseline(
+    sim, monkeypatch
+):
+    sim._rayui_baseline_pids = {11}
+    terminated = []
+
+    class FakeProc:
+        def __init__(self, pid):
+            self.pid = pid
+            self.info = {"name": "Ray-UI", "cmdline": ["Ray-UI", "-b"]}
+
+        def name(self):
+            return "Ray-UI"
+
+        def cmdline(self):
+            return ["Ray-UI", "-b"]
+
+        def terminate(self):
+            terminated.append(self.pid)
+
+        def wait(self, timeout):
+            return None
+
+    current = SimpleNamespace(children=lambda recursive=True: [])
+    monkeypatch.setattr(simulate_module.psutil, "Process", lambda: current)
+    monkeypatch.setattr(
+        simulate_module.psutil,
+        "process_iter",
+        lambda *_args, **_kwargs: [FakeProc(11), FakeProc(22)],
+    )
+
+    sim.cleanup_child_processes()
+
+    assert terminated == [22]

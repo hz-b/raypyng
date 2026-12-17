@@ -1,3 +1,5 @@
+pyproject.toml-E
+
 # python virtual environment
 .venv/
 .venv_publish/
@@ -62,3 +64,6 @@ examples/**/inspect_output/
 examples/*/RAYPy_Simulation_*/round_*/
 examples/rml_demo/new_dipole_beamline.rml
 examples/runner_demo/test_export*.csv
+
+# Scratch output from tests/manual_tests/heavy_multiprocessing_repro.py
+tests/manual_tests/.heavy_repro/
