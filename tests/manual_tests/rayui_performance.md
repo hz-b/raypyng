@@ -1,0 +1,79 @@
+# Verify supervised Ray-UI reuse on Windows and Linux
+
+Run this on native Windows and native Linux separately. Use the candidate code from `codex/rayui-performance-investigation`, including the worker supervision changes if they are still uncommitted. Confirm that `src/raypyng/simulate.py` contains `_RayUIWorker`. Use the latest locally installed Ray-UI and record its exact build. The macOS reference build was 161.1024.
+
+## Set up the checkout
+
+From the repository root, activate the project's Python environment and run:
+
+```text
+python -m pip install -e .
+python -c "import raypyng; print(raypyng.__file__)"
+python -m pytest -q tests/unit/test_runner_api.py tests/unit/test_simulation_class.py tests/unit/test_simulate_windows_multiprocessing.py tests/unit/test_simulate_exports.py
+```
+
+Confirm the import resolves to this checkout. Install pytest in the environment if needed. Set `RAYUI_DIR` to the directory containing the installed launcher. Examples:
+
+```powershell
+$env:RAYUI_DIR = 'C:\path to\Ray-UI'
+```
+
+```bash
+export RAYUI_DIR='/path/to/Ray-UI'
+```
+
+## Run the sweep through the public API
+
+Save this as a temporary Python script and execute it from the repository root with `python path/to/script.py`. Keep the main guard for Windows spawn. The script prints the fresh output directory so you can inspect the saved RML and CSV files.
+
+```python
+import os
+from pathlib import Path
+from tempfile import mkdtemp
+
+from raypyng import Simulate
+
+if __name__ == "__main__":
+    output = Path(mkdtemp(prefix="rayui supervision "))
+    print(output, flush=True)
+    beamline = Path("tests/manual_tests/rml/dipole_beamline.rml").resolve()
+    sim = Simulate(str(beamline), ray_path=os.environ["RAYUI_DIR"], hide=True)
+    sim.path = str(output)
+    sim.simulation_name = "reuse"
+    source = sim.rml.beamline.Dipole
+    sim.params = [{source.numberRays: [1000, 10000, 2000, 1000000, 3000]}]
+    sim.exports = [{source: ["RawRaysOutgoing"]}]
+    sim.repeat = 1
+    sim.analyze = True
+    sim.run(multiprocessing=1, force=True, remove_rawrays=False)
+```
+
+## Inspect processes and outputs
+
+- **Windows:** Use Task Manager or Process Explorer to follow the Python worker and its Ray-UI descendants. Record PID, parent PID and working set (RSS). Use a path containing spaces for exports, as in the script.
+- **Linux:** Run the usual headless configuration with Xvfb installed. Follow the launcher, Xvfb and Ray-UI descendants with `ps -eo pid,ppid,rss,comm --forest` (RSS in KiB). Include the launcher tree in memory comparisons.
+- Start monitoring before launch. Correlate PID and memory samples with the point-specific files as they appear. Healthy small points below budget should reuse the same Ray-UI PID within a worker. A point above budget should finish and export, then the next point should use a fresh PID. The million-ray point triggered recycling on macOS. If it stays below budget on this host, extend the sweep with additional points until a restart is observed or report that this path was unverified.
+- Inspect every point for its saved source ray count and readable export. Compare headers and expected row counts with fresh-process runs of the same input. Account for stochastic detector transmission if testing a downstream detector.
+- Repeat with two workers and enough points to exercise reuse in each. Track PIDs per Python worker. Confirm separate instances, complete exports and clean shutdown. Repeat after an invalid load and after interrupting a long sweep. Verify successful subsequent runs and that all Ray-UI and launcher processes belonging to the test exit. Record any surviving PID.
+- For timing comparisons, run this script on the candidate and its pre-supervision baseline on the same host. Preserve both revisions and use separate fresh outputs. Follow the timing procedure below.
+
+## Report back
+
+Record OS, RAM, Python and Ray-UI versions, checkout revision and local changes, launcher path, worker count and test results. Include a table with point, requested rays, worker PID, Ray-UI PID, sampled tree RSS, export validation and elapsed time. Report whether reuse, recycling, recovery and cleanup each passed, failed or remained unverified. Attach logs and the first affected point for failures.
+
+## Additional comparison checks
+
+
+Use the same Ray-UI build, Python environment, beamline, ray count and export options on both Git revisions on each machine. Record the OS, versions, worker count and storage location. Compare revisions within each OS.
+
+1. Run the existing dipole beamline with one point, then a short sweep with one and two workers. Use a fresh output directory for each run. Record wall time over five runs and report the median, with cold startup reported separately.
+2. If reusing Ray-UI processes, alternate two beamlines with different element names and ray counts. Verify the saved RML, expected export names, columns and ray counts for every point. Repeat with a failed load between valid points and check that cancelling the sweep leaves no worker or Ray-UI process.
+3. Exercise Windows multiprocessing from a script with a main guard. Use an output path containing spaces. On Linux repeat using the usual headless launch configuration.
+4. If changing export handling, test incoming and outgoing rays, multiple elements, and a large export. Compare CSV row counts with the baseline and check that the next command receives its own reply.
+5. If changing result collection, compare aggregate column names, row order and values using identical saved raw inputs.
+
+## Ray-UI memory during reuse
+
+On Linux and Windows, repeat 100 load, trace with analysis, save and outgoing detector export cycles with the 10,000-ray dipole_beamline.rml in one Ray-UI process. Use a fresh export prefix for each point. Sample the child Ray-UI PID after the first export and then every ten exports. Record RSS in MiB (working set on Windows), the OS, and the Ray-UI build. After point 100 leave Ray-UI idle and sample at 20, 40 and 60 seconds. Repeat with a representative production ray count before choosing a worker lifetime. If testing worker recycling, record process IDs and memory before and after each restart and verify each point produces its expected output.
+
+For the supervised pool, check that successive small points share a Ray-UI PID. The worker retires the process tree when its sampled RSS reaches the smaller of 512 MiB and one quarter of currently available RAM divided by worker count. Check that the next point completes with a new PID, including after a large-to-small change in ray count. Record peak RSS separately because the check runs between points.

@@ -12,6 +12,7 @@ import time
 import traceback
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from contextlib import suppress
+from multiprocessing.util import Finalize
 
 import numpy as np
 import pandas as pd
@@ -1867,7 +1868,12 @@ class Simulate:
 
         try:
             mp_context = self._select_process_pool_context()
-            executor = ProcessPoolExecutor(max_workers=num_workers, mp_context=mp_context)
+            executor = ProcessPoolExecutor(
+                max_workers=num_workers,
+                mp_context=mp_context,
+                initializer=_initialize_rayui_worker if self._engine != "rayx" else None,
+                initargs=(num_workers,) if self._engine != "rayx" else (),
+            )
             simulation_params_batch = []
             batch_length = 0
             remaining_simulations = total_simulations
@@ -2391,6 +2397,59 @@ def run_rml_func_rayx(parameters):
     return time.time() - st, rml_filename
 
 
+class _RayUIWorker:
+    """Own one process in this pool worker and retire it between points."""
+
+    def __init__(self, workers):
+        self.workers = workers
+        self.runner = None
+        self.api = None
+
+    def close(self):
+        if self.runner is None:
+            return
+        try:
+            if self.api is not None:
+                with suppress(Exception):
+                    self.api.quit()
+        finally:
+            self.runner.kill()
+            self.runner = self.api = None
+
+    def within_budget(self):
+        pid = self.runner.pid
+        if pid is None:
+            return False
+        try:
+            process = psutil.Process(pid)
+            # Launchers such as xvfb-run may own the actual Ray-UI child.
+            rss = sum(
+                child.memory_info().rss for child in [process, *process.children(recursive=True)]
+            )
+            budget = min(512 * 1024**2, psutil.virtual_memory().available // (4 * self.workers))
+            return rss < budget
+        except (psutil.Error, OSError):
+            return False
+
+    def start_point(self, ray_path, hide):
+        if self.runner is not None and not self.within_budget():
+            self.close()
+        if self.runner is None:
+            self.runner = RayUIRunner(ray_path=ray_path, hide=hide)
+            self.api = RayUIAPI(self.runner)
+            self.runner.run()
+        return self.api
+
+
+_rayui_worker = None
+
+
+def _initialize_rayui_worker(workers):
+    global _rayui_worker
+    _rayui_worker = _RayUIWorker(workers)
+    Finalize(None, _rayui_worker.close, exitpriority=10)
+
+
 def run_rml_func(parameters):
     """
     Executes a simulation for a given RML file and handles exporting of results.
@@ -2415,11 +2474,10 @@ def run_rml_func(parameters):
         graxpy_x_resolution_nm,
         graxpy_z_resolution_nm,
     ), exports = parameters
-    runner = RayUIRunner(ray_path=ray_path, hide=hide)
-    api = RayUIAPI(runner)
+    worker = _rayui_worker or _RayUIWorker(1)
     pp = PostProcess()
     try:
-        runner.run()
+        api = worker.start_point(ray_path, hide)
         api.load(rml_filename)
         api.trace(analyze=analyze)
         api.save(rml_filename)
@@ -2480,16 +2538,12 @@ def run_rml_func(parameters):
                     efficiency=eff,
                 )
             _validate_analyzed_exports(exports, rml_filename)
-    except Exception as e:
+    except BaseException as e:
+        worker.close()
         print(f"ERROR! Got exception while processing {rml_filename}: {e}", flush=True)
         raise
-    finally:
-        # Ensure resources are cleaned up properly
-        try:
-            api.quit()
-        except Exception:
-            pass
-        runner.kill()
+    if _rayui_worker is None or not worker.within_budget():
+        worker.close()
     et = time.time()
     simulation_duration = et - st
     return simulation_duration, rml_filename

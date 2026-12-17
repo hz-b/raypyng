@@ -199,6 +199,7 @@ class RayUIRunner:
 
         self._close_pipes()
         self._process = None
+        atexit.unregister(self.kill)
 
     @property
     def pid(self):
