@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from raypyng import config
-from raypyng.errors import RayPyError
+from raypyng.errors import RayPyError, TimeoutError
 import raypyng.runner as runner_module
 from raypyng.runner import RayUIAPI
 from raypyng.runner import RayUIRunner
@@ -164,6 +164,150 @@ def test_api_export_failed_reply_returns_false():
     assert api.export("Dipole", "RawRaysOutgoing", r"C:\temp\out", "single_") is False
 
 
+def _timing_out_api(runner=None):
+    """RayUIAPI whose export ack always times out, with fast fallback polling."""
+    api = RayUIAPI(runner if runner is not None else FakeRunner())
+    api._export_poll_interval = 0.0
+    api._export_stable_polls = 3
+    api._export_min_wait = 0.05
+    return api
+
+
+def _raise_timeout(*_args, **_kwargs):
+    raise TimeoutError("ack timeout")
+
+
+def test_api_export_incoming_accepts_written_file_when_ack_times_out(tmp_path, monkeypatch):
+    raw = tmp_path / "0_ExitSlit-RawRaysIncoming.csv"
+    raw.write_text("raw export", encoding="utf-8")
+    api = _timing_out_api()
+
+    monkeypatch.setattr(api, "_cmd_io", _raise_timeout)
+
+    assert api.export("ExitSlit", "RawRaysIncoming", str(tmp_path), "0_") is True
+
+
+def test_api_export_incoming_waits_until_file_stops_growing(tmp_path, monkeypatch):
+    """A file that still grows is not complete, however long it already is.
+
+    RAY-UI creates the CSV and then streams rays into it; accepting it on
+    existence alone hands a truncated file to postprocessing.
+    """
+    import time as _time
+
+    raw = tmp_path / "0_ExitSlit-RawRaysIncoming.csv"
+    raw.write_bytes(b"start")
+    api = _timing_out_api()
+    monkeypatch.setattr(api, "_cmd_io", _raise_timeout)
+
+    polls = {"n": 0}
+
+    def grow_then_settle(_duration):
+        # Simulate RAY-UI still writing for the first few polls.
+        polls["n"] += 1
+        if polls["n"] <= 6:
+            with open(raw, "ab") as fh:
+                fh.write(b"more rays\n")
+
+    monkeypatch.setattr(_time, "sleep", grow_then_settle)
+
+    assert api.export("ExitSlit", "RawRaysIncoming", str(tmp_path), "0_") is True
+    # It must have kept polling past the growth phase rather than returning at once.
+    assert polls["n"] > 6
+
+
+def test_api_export_incoming_growth_pushes_the_deadline(tmp_path, monkeypatch):
+    """Sustained growth must extend the wait, not expire it.
+
+    _export_min_wait is tiny here, so a deadline that ignored growth would fire
+    long before the file settles.
+    """
+    import time as _time
+
+    raw = tmp_path / "0_ExitSlit-RawRaysIncoming.csv"
+    raw.write_bytes(b"start")
+    api = _timing_out_api()
+    monkeypatch.setattr(api, "_cmd_io", _raise_timeout)
+
+    polls = {"n": 0}
+
+    def grow_a_long_time(_duration):
+        polls["n"] += 1
+        if polls["n"] <= 40:
+            with open(raw, "ab") as fh:
+                fh.write(b"more rays\n")
+
+    monkeypatch.setattr(_time, "sleep", grow_a_long_time)
+
+    assert api.export("ExitSlit", "RawRaysIncoming", str(tmp_path), "0_") is True
+    assert polls["n"] > 40
+
+
+def test_api_export_incoming_rejects_empty_file(tmp_path, monkeypatch):
+    """A created-but-empty export is never accepted as complete."""
+    (tmp_path / "0_ExitSlit-RawRaysIncoming.csv").write_bytes(b"")
+    api = _timing_out_api()
+    monkeypatch.setattr(api, "_cmd_io", _raise_timeout)
+    monkeypatch.setattr(runner_module.time, "sleep", lambda _d: None)
+
+    with pytest.raises(TimeoutError):
+        api.export("ExitSlit", "RawRaysIncoming", str(tmp_path), "0_")
+
+
+def test_api_export_drains_late_ack_already_buffered(tmp_path, monkeypatch):
+    """If the ack landed while we were polling, consume it instead of deferring."""
+    (tmp_path / "0_ExitSlit-RawRaysIncoming.csv").write_text("rays", encoding="utf-8")
+    runner = FakeRunner(["export", "export success"])
+    api = _timing_out_api(runner)
+    monkeypatch.setattr(api, "_cmd_io", _raise_timeout)
+    monkeypatch.setattr(runner_module.time, "sleep", lambda _d: None)
+
+    assert api.export("ExitSlit", "RawRaysIncoming", str(tmp_path), "0_") is True
+    # Consumed now, so nothing is left to confuse a later command.
+    assert api._stale_replies.get("export", 0) == 0
+    assert next(runner.lines, None) is None
+
+
+def test_api_second_export_does_not_consume_the_stale_ack(tmp_path, monkeypatch):
+    """A late ack must not be mistaken for the next export's reply.
+
+    _wait_for_cmd_io skips lines until one equals the command name, then returns
+    on the first status line -- so without stale-reply tracking the second export
+    returns success having never actually run.
+    """
+    (tmp_path / "0_ExitSlit-RawRaysIncoming.csv").write_text("rays", encoding="utf-8")
+
+    class GatedRunner(FakeRunner):
+        """Withholds output until released, so the ack arrives after the drain."""
+
+        released = False
+
+        def _readline_with_timeout(self, timeout=None):
+            if not self.released:
+                return None
+            return next(self.lines, None)
+
+    # The first export's reply arrives only later, followed by the second's own.
+    runner = GatedRunner(["export", "export success", "export", "export success"])
+    api = _timing_out_api(runner)
+    api._export_drain_timeout = 0.01
+    monkeypatch.setattr(runner_module.time, "sleep", lambda _d: None)
+
+    # First export: ack times out, file is on disk, reply still in flight.
+    monkeypatch.setattr(api, "_cmd_io", _raise_timeout)
+    assert api.export("ExitSlit", "RawRaysIncoming", str(tmp_path), "0_") is True
+    monkeypatch.undo()
+    assert api._stale_replies.get("export") == 1
+
+    # RAY-UI finally emits the first export's reply, then the second export's.
+    runner.released = True
+
+    # Second export runs for real and must wait for its OWN terminal line.
+    assert api.export("Detector", "RawRaysOutgoing", str(tmp_path), "0_") is True
+    assert next(runner.lines, None) is None, "stale reply was consumed as the real one"
+    assert api._stale_replies.get("export", 0) == 0
+
+
 def test_api_trace_preserves_elapsed_lines_and_marks_simulation_done():
     seen = []
     api = RayUIAPI(FakeRunner(["trace", "elapsedMs=120,elapsed=00s", "trace success"]))
@@ -220,3 +364,20 @@ def test_api_getparam_failed_reply_raises():
 
     with pytest.raises(RayPyError, match="getparam"):
         api.getparam("Dipole", "photonEnergy")
+
+
+@pytest.mark.skipif(runner_module.os.name == "nt", reason="POSIX symlink alias")
+def test_api_export_path_with_spaces_uses_space_free_alias(tmp_path: Path):
+    # RAY-UI splits export arguments on whitespace, ignoring quotes; a path like
+    # ".../Application Support/..." must reach it without spaces.
+    export_dir = tmp_path / "Application Support" / "round_0"
+    export_dir.mkdir(parents=True)
+    runner = FakeRunner(["export", "export success"])
+    runner._platform = "Darwin"
+    api = RayUIAPI(runner)
+
+    assert api.export("DetectorAtFocus", "RawRaysOutgoing", str(export_dir), "0_")
+
+    sent = runner.writes[0].split('"')[5]
+    assert not any(ch.isspace() for ch in sent)
+    assert Path(sent).resolve() == export_dir.resolve()

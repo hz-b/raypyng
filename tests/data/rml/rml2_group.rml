@@ -1,0 +1,84 @@
+<?xml version="1.0"?>
+<lab>
+  <version>2.0</version>
+  <tracing>
+    <param id="numberRays">20000</param>
+  </tracing>
+  <beamline>
+    <object name="Dipole" type="Dipole" uuid="00000000-0000-0000-0000-000000000001">
+      <placement>
+        <param id="worldPosition" unit="mm" enabled="F" section="global-frame">
+          <x>0</x>
+          <y>0</y>
+          <z>0</z>
+        </param>
+      </placement>
+      <opticalSourceProperties>
+        <param id="photonEnergy" unit="eV" enabled="T">1000</param>
+        <param id="energySpread" unit="eV" enabled="T">1</param>
+      </opticalSourceProperties>
+    </object>
+    <object name="Toroid" type="Toroid" uuid="00000000-0000-0000-0000-000000000002">
+      <placement>
+        <param id="distancePreceding" unit="mm" enabled="T">10000</param>
+        <param id="grazingIncAngle" unit="deg" enabled="T" auto="F">4</param>
+        <param id="alignmentError" comment="No" enabled="T">1</param>
+        <param id="worldPosition" unit="mm" enabled="F" section="global-frame">
+          <x>0</x>
+          <y>0</y>
+          <z>10000</z>
+        </param>
+      </placement>
+      <opticalSurfaceProperties>
+        <param id="reflectivityType" comment="100%" enabled="T">0</param>
+        <param id="slopeError" comment="No" enabled="T">1</param>
+      </opticalSurfaceProperties>
+    </object>
+    <group name="PGM" kind="optical" reference="preceding-beam" formatVersion="1" uuid="00000000-0000-0000-0000-000000000010">
+      <placement>
+        <param id="anchorPosition" unit="mm" section="group-anchor">
+          <x>0</x>
+          <y>17</y>
+          <z>10000</z>
+        </param>
+        <param id="worldMechanicalPosition" unit="mm" enabled="F" section="actual-frame">
+          <x>0</x>
+          <y>17</y>
+          <z>20000</z>
+        </param>
+      </placement>
+      <object name="Plane Mirror" type="Plane Mirror" uuid="00000000-0000-0000-0000-000000000003">
+        <placement>
+          <param id="grazingIncAngle" unit="deg" enabled="T">2</param>
+          <param id="alignmentError" comment="No" enabled="T">1</param>
+        </placement>
+        <opticalSurfaceProperties>
+          <param id="reflectivityType" comment="100%" enabled="T">0</param>
+          <param id="slopeError" comment="No" enabled="T">1</param>
+        </opticalSurfaceProperties>
+      </object>
+      <object name="Plane Grating" type="Plane Grating" uuid="00000000-0000-0000-0000-000000000004">
+        <placement>
+          <param id="grazingIncAngle" unit="deg" enabled="T">3</param>
+          <param id="alignmentError" comment="No" enabled="T">1</param>
+        </placement>
+        <opticalSurfaceProperties>
+          <param id="reflectivityType" comment="100%" enabled="T">0</param>
+          <param id="slopeError" comment="No" enabled="T">1</param>
+          <param id="lineDensity" unit="1/mm" enabled="T">1200</param>
+        </opticalSurfaceProperties>
+      </object>
+    </group>
+    <object name="ImagePlane" type="ImagePlane" uuid="00000000-0000-0000-0000-000000000005">
+      <placement>
+        <param id="distancePreceding" unit="mm" enabled="T">1000</param>
+      </placement>
+    </object>
+    <motion formatVersion="1">
+      <axis name="pitch" ownerKind="element" ownerUuid="00000000-0000-0000-0000-000000000003">
+        <param id="value" unit="rad">0</param>
+      </axis>
+    </motion>
+  </beamline>
+  <drawing/>
+</lab>

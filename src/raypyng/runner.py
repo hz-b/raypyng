@@ -3,11 +3,13 @@
 
 import atexit
 import ctypes
+import hashlib
 import os
 import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -404,6 +406,15 @@ class RayUIAPI:
         self._read_wait_delay = 0.01
         self._quit_timeout = 300  # default timeout for commands like quit
         self._simulation_done = False
+        # Replies to commands we stopped waiting for.  RAY-UI may still emit them
+        # later, and _wait_for_cmd_io would otherwise mistake such a reply for the
+        # answer to the *next* command of the same name.  Maps cmd -> pending count.
+        self._stale_replies = {}
+        # Export fallback polling knobs (overridden in tests to keep them fast).
+        self._export_poll_interval = 1.0
+        self._export_stable_polls = 3
+        self._export_min_wait = 60.0
+        self._export_drain_timeout = 1.0
 
     def quit(self):
         """quit RAY-UI if it is running"""
@@ -553,14 +564,83 @@ class RayUIAPI:
                 self._quote_arg(data_prefix),
             ]
         )
-        return self._cmd_io("export", payload, **kwargs)
+        timeout = kwargs.pop("timeout", None)
+        try:
+            return self._cmd_io("export", payload, timeout=timeout, **kwargs)
+        except TimeoutError:
+            if parameters != "RawRaysIncoming":
+                raise
+            export_dir = self._normalize_export_path(export_path)
+            expected = [
+                os.path.join(export_dir, f"{data_prefix}{obj.strip()}-{parameters}.csv")
+                for obj in objects.split(",")
+            ]
+            if self._wait_for_written_exports(expected, timeout):
+                # The export really did complete; RAY-UI just never acknowledged it
+                # in time.  Its reply may still be in flight -- take it now if it has
+                # already landed, and otherwise remember to discard it later.
+                if not self._drain_pending_reply("export", self._export_drain_timeout):
+                    self._note_stale_reply("export")
+                return True
+            raise
+
+    def _wait_for_written_exports(self, expected, timeout=None):
+        """Wait until every expected export file exists and has stopped growing.
+
+        Mere existence is not completion: RAY-UI creates the file and then streams
+        the rays into it, so a size check that accepts the first byte hands a
+        truncated CSV to postprocessing.  Growth is treated as progress and pushes
+        the deadline out, so an export is never abandoned while it is still being
+        written, however large it is.
+        """
+        window = max(self._export_min_wait, timeout or 0.0)
+        deadline = time.monotonic() + window
+        last_sizes = None
+        stable = 0
+        while True:
+            sizes = []
+            for path in expected:
+                try:
+                    sizes.append(os.path.getsize(path))
+                except OSError:
+                    sizes.append(None)
+            if all(size is not None and size > 0 for size in sizes):
+                if sizes == last_sizes:
+                    stable += 1
+                    if stable >= self._export_stable_polls:
+                        return True
+                else:
+                    stable = 0
+                    deadline = time.monotonic() + window  # still growing
+            last_sizes = sizes
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(self._export_poll_interval)
+
+    def _note_stale_reply(self, cmd):
+        """Record that ``cmd``'s reply is still in flight and must be discarded."""
+        self._stale_replies[cmd] = self._stale_replies.get(cmd, 0) + 1
+
+    def _drain_pending_reply(self, cmd, timeout=1.0):
+        """Consume an already-buffered reply for ``cmd``, if one is there.
+
+        Returns True when a terminal status line for ``cmd`` was consumed.
+        """
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            line = self._runner._readline_with_timeout(timeout=self._read_wait_delay)
+            if line is None:
+                continue
+            if self._parse_status_line(cmd, line) is not None:
+                return True
+        return False
 
     def codata(self, enabled: bool, **kwargs):
         value = "true" if enabled else "false"
         self._runner._write(f"codata {value}")
         return True
 
-    def _cmd_io(self, cmd: str, payload: str = None, /, cbNewLine=None):
+    def _cmd_io(self, cmd: str, payload: str = None, /, cbNewLine=None, timeout=None):
         """The _cmd_io is an internal method which helps to execute a RAY-UI command.
         All commands are run in the following way:
         1. A command is sent to RAY-UI
@@ -580,7 +660,9 @@ class RayUIAPI:
         """
         if cmd == "load":
             self._simulation_done = False
-        response = self._read_command_response(cmd, payload=payload, cbNewLine=cbNewLine)
+        response = self._read_command_response(
+            cmd, payload=payload, cbNewLine=cbNewLine, timeout=timeout
+        )
         status = response["status"]
         if status == "success":
             if cmd == "trace":
@@ -694,6 +776,13 @@ class RayUIAPI:
                 continue
             status = self._parse_status_line(cmd, line)
             if status is not None:
+                if self._stale_replies.get(cmd):
+                    # This belongs to an earlier command we gave up waiting for.
+                    # Discard it and keep waiting for our own reply.
+                    self._stale_replies[cmd] -= 1
+                    cmd_seen = False
+                    lines = []
+                    continue
                 return {
                     "status": status,
                     "terminal": line,
@@ -710,11 +799,37 @@ class RayUIAPI:
         return f'"{escaped}"'
 
     def _normalize_export_path(self, export_path):
+        # RAY-UI's export command splits its arguments on whitespace and ignores
+        # quoting, so a path containing spaces is cut short (RAY-UI then falls back
+        # to the RML folder and uses the remainder as the file prefix).  Hand it an
+        # equivalent whitespace-free path instead.
         path = str(export_path)
-        if getattr(self._runner, "_platform", config.opsys) != "Windows" or " " not in path:
+        if not any(ch.isspace() for ch in path):
             return path
-        short_path = self._windows_short_path(path)
-        return short_path or path
+        if getattr(self._runner, "_platform", config.opsys) == "Windows":
+            return self._windows_short_path(path) or path
+        return self._posix_space_free_alias(path) or path
+
+    @staticmethod
+    def _posix_space_free_alias(path):
+        """Return a whitespace-free symlink pointing at directory ``path``, or None."""
+        if os.name == "nt" or not os.path.isdir(path):
+            return None
+        alias_root = os.path.join(tempfile.gettempdir(), f"raypyng-export-{os.getuid()}")
+        if any(ch.isspace() for ch in alias_root):
+            return None
+        target = os.path.realpath(path)
+        alias = os.path.join(alias_root, hashlib.sha1(target.encode("utf8")).hexdigest()[:16])
+        try:
+            os.makedirs(alias_root, mode=0o700, exist_ok=True)
+            if os.path.islink(alias) and os.path.realpath(alias) == target:
+                return alias
+            tmp_link = f"{alias}.{os.getpid()}.tmp"
+            os.symlink(target, tmp_link)
+            os.replace(tmp_link, alias)  # atomic; safe with parallel workers
+        except OSError:
+            return None
+        return alias
 
     @staticmethod
     def _split_csv_line(line):
