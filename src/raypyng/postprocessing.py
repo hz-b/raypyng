@@ -1,4 +1,7 @@
+import csv
+import io
 import os
+import tempfile
 from collections import Counter
 from pathlib import Path
 
@@ -278,144 +281,120 @@ class PostProcess:
         # the units row -- np.genfromtxt used to do this only as a side effect of its
         # default comments='#'.  Without it pandas reads that row as strings, turns
         # every column into object dtype, and the analysis below silently NaNs out.
-        try:
-            rays = pd.read_csv(filename, sep="\t", skiprows=1, comment="#", dtype=np.float64)
-        except ValueError:
-            # Degrade the way genfromtxt did: coerce per-column instead of failing.
-            rays = pd.read_csv(filename, sep="\t", skiprows=1, comment="#")
-            rays = rays.apply(pd.to_numeric, errors="coerce")
+        required = {
+            f"{exported_element}_{column}" for column in ("EN", "OX", "OY", "DX", "DY", "DZ")
+        }
+        analysis_columns = required | {f"{exported_element}_W"}
+        rays = pd.read_csv(
+            filename,
+            sep="\t",
+            skiprows=1,
+            comment="#",
+            dtype=np.float64,
+            usecols=lambda col: col in analysis_columns,
+        )
+        missing = required.difference(rays.columns)
+        if missing:
+            raise ValueError(f"{filename} is missing required ray columns: {sorted(missing)}")
+        for column in rays:
+            if not np.isfinite(rays[column].to_numpy()).all():
+                raise ValueError(f"{filename} contains missing or non-finite ray data in {column}")
         ray_properties = RayProperties(undulator_table=undulator_table)
         # account for the case that no rays survived
-        try:
-            ray_properties.df.loc[0, "PhotonEnergy"] = energy
-            if rays.shape[0] == 0:  # if no rays survived
-                # source photon flux
-                ray_properties.df.loc[0, "SourcePhotonFlux"] = source_photon_flux
-                pass
-            else:
-                ray_properties.df.loc[0, "SourcePhotonFlux"] = source_photon_flux
-                ray_properties.df.loc[0, "SourceBandwidth"] = bw_source
-                ray_properties.df.loc[0, "NumberRaysSurvived"] = self._extract_intensity(rays)
-                ray_properties.df.loc[0, "PercentageRaysSurvived"] = (
-                    self._calculate_percentage_rays(
-                        ray_properties.df.loc[0, "NumberRaysSurvived"],
-                        source_n_rays,
-                        efficiency=efficiency,
-                        photon_energy=energy,
-                    )
-                )
+        ray_properties.df.loc[0, "PhotonEnergy"] = energy
+        if rays.shape[0] == 0:  # if no rays survived
+            # source photon flux
+            ray_properties.df.loc[0, "SourcePhotonFlux"] = source_photon_flux
+            ray_properties.df.loc[0, "NumberRaysSurvived"] = 0.0
+            ray_properties.df.loc[0, "PercentageRaysSurvived"] = 0.0
+        else:
+            ray_properties.df.loc[0, "SourcePhotonFlux"] = source_photon_flux
+            ray_properties.df.loc[0, "SourceBandwidth"] = bw_source
+            ray_properties.df.loc[0, "NumberRaysSurvived"] = self._extract_intensity(rays)
+            ray_properties.df.loc[0, "PercentageRaysSurvived"] = self._calculate_percentage_rays(
+                ray_properties.df.loc[0, "NumberRaysSurvived"],
+                source_n_rays,
+                efficiency=efficiency,
+                photon_energy=energy,
+            )
 
-                bw = self._extract_fwhm(rays[f"{exported_element}_EN"])
-                ray_properties.df.loc[0, "Bandwidth"] = bw
-                ray_properties.df.loc[0, "HorizontalFocusFWHM"] = self._extract_fwhm(
-                    rays[f"{exported_element}_OX"]
-                )
-                ray_properties.df.loc[0, "VerticalFocusFWHM"] = self._extract_fwhm(
-                    rays[f"{exported_element}_OY"]
-                )
-                ray_properties.df.loc[0, "HorizontalDivergenceFWHM"] = (
-                    self._extract_divergence_fwhm(
-                        rays[f"{exported_element}_DX"], rays[f"{exported_element}_DZ"]
-                    )
-                )
-                ray_properties.df.loc[0, "VerticalDivergenceFWHM"] = self._extract_divergence_fwhm(
-                    rays[f"{exported_element}_DY"], rays[f"{exported_element}_DZ"]
-                )
-                ray_properties.df.loc[0, "HorizontalCenter"] = np.mean(
-                    rays[f"{exported_element}_OX"]
-                )
-                ray_properties.df.loc[0, "VerticalCenter"] = np.mean(rays[f"{exported_element}_OY"])
-                if undulator_table is None:
-                    photon_flux = (
-                        source_photon_flux
-                        / 100
-                        * ray_properties.df.loc[0, "PercentageRaysSurvived"]
-                    )
-                    ray_properties.df.loc[0, "PhotonFlux"] = photon_flux
-                    ray_properties.df.loc[0, "EnergyPerMilPerBw"] = self._energy_permil_perbw(
-                        bw, bw_source
-                    )
-                    ray_properties.df.loc[0, "FluxPerMilPerBwPerc"] = self._flux_permil_perbw(
-                        bw, bw_source, ray_properties.df.loc[0, "PercentageRaysSurvived"]
-                    )
-                    ray_properties.df.loc[0, "FluxPerMilPerBwAbs"] = self._flux_permil_perbw(
-                        bw, bw_source, ray_properties.df.loc[0, "PhotonFlux"]
-                    )
-                    ray_properties.df.loc[0, "AXUVCurrentAmp"] = (
-                        self.axuv_diode.convert_photons_to_amp(energy, photon_flux)
-                    )
-                    ray_properties.df.loc[0, "GaAsPCurrentAmp"] = (
-                        self.gaasp_diode.convert_photons_to_amp(energy, photon_flux)
-                    )
-                else:
-                    for ind in range(int(len(undulator_table.columns) / 2)):
-                        harmonic = 1 + ind * 2
-                        photon_flux = self._calculate_flux_undulator_table(
-                            energy,
-                            ray_properties.df.loc[0, "PercentageRaysSurvived"],
-                            undulator_table,
-                            harmonic,
-                        )
-                        ray_properties.df.loc[0, f"PhotonFlux{harmonic}"] = photon_flux
-                        if ind == 0:
-                            ray_properties.df.loc[0, "EnergyPerMilPerBw"] = (
-                                self._energy_permil_perbw(bw, bw_source)
-                            )
-                            ray_properties.df.loc[0, "FluxPerMilPerBwPerc"] = (
-                                self._flux_permil_perbw(
-                                    bw,
-                                    bw_source,
-                                    ray_properties.df.loc[0, "PercentageRaysSurvived"],
-                                )
-                            )
-                        ray_properties.df.loc[0, f"FluxPerMilPerBwAbs{harmonic}"] = (
-                            self._flux_permil_perbw(
-                                bw, bw_source, ray_properties.df.loc[0, f"PhotonFlux{harmonic}"]
-                            )
-                        )
-                        ray_properties.df.loc[0, f"AXUVCurrentAmp{harmonic}"] = (
-                            self.axuv_diode.convert_photons_to_amp(energy, photon_flux)
-                        )
-                        ray_properties.df.loc[0, f"GaAsPCurrentAmp{harmonic}"] = (
-                            self.gaasp_diode.convert_photons_to_amp(energy, photon_flux)
-                        )
-
-        except Exception as e:
-            # Behaviour is unchanged -- every field falls back to NaN and the .dat is
-            # still written -- but say so, otherwise a parsing regression here produces
-            # NaN-filled results while the run reports success.
-            print(f"WARNING! postprocessing failed for {filename}: {e}", flush=True)
-            ray_properties.df.loc[0, "SourcePhotonFlux"] = np.nan
-            ray_properties.df.loc[0, "NumberRaysSurvived"] = np.nan
-            ray_properties.df.loc[0, "PercentageRaysSurvived"] = np.nan
-            ray_properties.df.loc[0, "Bandwidth"] = np.nan
-            ray_properties.df.loc[0, "HorizontalFocusFWHM"] = np.nan
-            ray_properties.df.loc[0, "VerticalFocusFWHM"] = np.nan
-            ray_properties.df.loc[0, "HorizontalDivergenceFWHM"] = np.nan
-            ray_properties.df.loc[0, "VerticalDivergenceFWHM"] = np.nan
-            ray_properties.df.loc[0, "HorizontalCenter"] = np.nan
-            ray_properties.df.loc[0, "VerticalCenter"] = np.nan
+            bw = self._extract_fwhm(rays[f"{exported_element}_EN"])
+            ray_properties.df.loc[0, "Bandwidth"] = bw
+            ray_properties.df.loc[0, "HorizontalFocusFWHM"] = self._extract_fwhm(
+                rays[f"{exported_element}_OX"]
+            )
+            ray_properties.df.loc[0, "VerticalFocusFWHM"] = self._extract_fwhm(
+                rays[f"{exported_element}_OY"]
+            )
+            ray_properties.df.loc[0, "HorizontalDivergenceFWHM"] = self._extract_divergence_fwhm(
+                rays[f"{exported_element}_DX"], rays[f"{exported_element}_DZ"]
+            )
+            ray_properties.df.loc[0, "VerticalDivergenceFWHM"] = self._extract_divergence_fwhm(
+                rays[f"{exported_element}_DY"], rays[f"{exported_element}_DZ"]
+            )
+            ray_properties.df.loc[0, "HorizontalCenter"] = np.mean(rays[f"{exported_element}_OX"])
+            ray_properties.df.loc[0, "VerticalCenter"] = np.mean(rays[f"{exported_element}_OY"])
             if undulator_table is None:
-                ray_properties.df.loc[0, "PhotonFlux"] = np.nan
-                ray_properties.df.loc[0, "EnergyPerMilPerBw"] = np.nan
-                ray_properties.df.loc[0, "FluxPerMilPerBwPerc"] = np.nan
-                ray_properties.df.loc[0, "FluxPerMilPerBwAbs"] = np.nan
-                ray_properties.df.loc[0, "AXUVCurrentAmp"] = np.nan
-                ray_properties.df.loc[0, "GaAsPCurrentAmp"] = np.nan
+                photon_flux = (
+                    source_photon_flux / 100 * ray_properties.df.loc[0, "PercentageRaysSurvived"]
+                )
+                ray_properties.df.loc[0, "PhotonFlux"] = photon_flux
+                ray_properties.df.loc[0, "EnergyPerMilPerBw"] = self._energy_permil_perbw(
+                    bw, bw_source
+                )
+                ray_properties.df.loc[0, "FluxPerMilPerBwPerc"] = self._flux_permil_perbw(
+                    bw, bw_source, ray_properties.df.loc[0, "PercentageRaysSurvived"]
+                )
+                ray_properties.df.loc[0, "FluxPerMilPerBwAbs"] = self._flux_permil_perbw(
+                    bw, bw_source, ray_properties.df.loc[0, "PhotonFlux"]
+                )
+                ray_properties.df.loc[0, "AXUVCurrentAmp"] = self.axuv_diode.convert_photons_to_amp(
+                    energy, photon_flux
+                )
+                ray_properties.df.loc[0, "GaAsPCurrentAmp"] = (
+                    self.gaasp_diode.convert_photons_to_amp(energy, photon_flux)
+                )
             else:
                 for ind in range(int(len(undulator_table.columns) / 2)):
                     harmonic = 1 + ind * 2
-                    ray_properties.df.loc[0, f"PhotonFlux{harmonic}"] = np.nan
+                    photon_flux = self._calculate_flux_undulator_table(
+                        energy,
+                        ray_properties.df.loc[0, "PercentageRaysSurvived"],
+                        undulator_table,
+                        harmonic,
+                    )
+                    ray_properties.df.loc[0, f"PhotonFlux{harmonic}"] = photon_flux
                     if ind == 0:
-                        ray_properties.df.loc[0, "EnergyPerMilPerBw"] = np.nan
-                        ray_properties.df.loc[0, "FluxPerMilPerBwPerc"] = np.nan
-                    ray_properties.df.loc[0, f"FluxPerMilPerBwAbs{harmonic}"] = np.nan
-                    ray_properties.df.loc[0, f"AXUVCurrentAmp{harmonic}"] = np.nan
-                    ray_properties.df.loc[0, f"GaAsPCurrentAmp{harmonic}"] = np.nan
+                        ray_properties.df.loc[0, "EnergyPerMilPerBw"] = self._energy_permil_perbw(
+                            bw, bw_source
+                        )
+                        ray_properties.df.loc[0, "FluxPerMilPerBwPerc"] = self._flux_permil_perbw(
+                            bw,
+                            bw_source,
+                            ray_properties.df.loc[0, "PercentageRaysSurvived"],
+                        )
+                    ray_properties.df.loc[0, f"FluxPerMilPerBwAbs{harmonic}"] = (
+                        self._flux_permil_perbw(
+                            bw, bw_source, ray_properties.df.loc[0, f"PhotonFlux{harmonic}"]
+                        )
+                    )
+                    ray_properties.df.loc[0, f"AXUVCurrentAmp{harmonic}"] = (
+                        self.axuv_diode.convert_photons_to_amp(energy, photon_flux)
+                    )
+                    ray_properties.df.loc[0, f"GaAsPCurrentAmp{harmonic}"] = (
+                        self.gaasp_diode.convert_photons_to_amp(energy, photon_flux)
+                    )
+
         new_filename = os.path.join(
             dir_path, sim_number + exported_element + "_analyzed_rays" + suffix + ".dat"
         )
-        ray_properties.save(new_filename)
+        with tempfile.NamedTemporaryFile(dir=dir_path, delete=False) as staged:
+            staged_path = Path(staged.name)
+        try:
+            ray_properties.save(staged_path)
+            os.replace(staged_path, new_filename)
+        finally:
+            staged_path.unlink(missing_ok=True)
         if remove_rawrays:
             remove_file(filename)
         return
@@ -543,24 +522,33 @@ class PostProcess:
             suffix = object_name + "_analyzed_rays_" + export_type + self.format_saved_files
             for round in range(repeat):
                 entries = round_entries[round]
-                round_frames = []
+                # Parse each shared schema once, preserving pandas' CSV and NA semantics.
+                records_by_header = {}
                 for sim_index in expected_ids:
                     f = entries.get(f"{sim_index}_{suffix}")
                     if f is None:
                         continue
-                    tmp = pd.read_csv(f)
-                    if len(tmp) != 1:
-                        raise ValueError(f"Expected one analyzed row in {f}, found {len(tmp)}")
-                    tmp["_sim_index"] = sim_index
-                    tmp.set_index("_sim_index", inplace=True)
-                    round_frames.append(tmp)
+                    with open(f, newline="", encoding="utf-8-sig") as source:
+                        reader = csv.reader(source)
+                        header = tuple(next(reader, []))
+                        rows = [row for row in reader if row]
+                    if len(rows) != 1 or not header or len(rows[0]) != len(header):
+                        raise ValueError(f"Expected one analyzed row matching the header in {f}")
+                    records_by_header.setdefault(header, []).append([sim_index, *rows[0]])
                     contributions[sim_index] += 1
                     consumed_files.append(f)
 
-                if not round_frames:
+                if not records_by_header:
                     continue
-
-                round_df = pd.concat(round_frames, axis=0)
+                frames = []
+                for header, records in records_by_header.items():
+                    buffer = io.StringIO()
+                    writer = csv.writer(buffer)
+                    writer.writerow(["_sim_index", *header])
+                    writer.writerows(records)
+                    buffer.seek(0)
+                    frames.append(pd.read_csv(buffer, index_col="_sim_index"))
+                round_df = pd.concat(frames)
 
                 if analyzed_rays is None:
                     analyzed_rays = round_df

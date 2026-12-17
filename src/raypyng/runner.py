@@ -4,6 +4,7 @@
 import atexit
 import ctypes
 import hashlib
+import json
 import os
 import shutil
 import signal
@@ -12,6 +13,7 @@ import sys
 import tempfile
 import threading
 import time
+from pathlib import Path
 
 import psutil
 
@@ -22,6 +24,10 @@ from .errors import RayPyError, RayPyRunnerError, TimeoutError
 
 
 ###############################################################################
+# Set only in a pool worker; each pool has a private temporary directory.
+_process_registry = None
+
+
 class RayUIRunner:
     """RayUIRunner class implements all logic to start a RayUI process,
     load and rml file, trace and export.
@@ -135,6 +141,7 @@ class RayUIRunner:
                 cmd,
                 **popen_kwargs,
             )
+            self._record_process_tree()
             self._reset_stdout_queue()
             self._reader_thread = threading.Thread(
                 target=self._pump_stdout,
@@ -144,6 +151,24 @@ class RayUIRunner:
             self._reader_thread.start()
             atexit.register(self.kill)
         return self
+
+    def _record_process_tree(self):
+        if _process_registry is None:
+            return
+        process = psutil.Process(self._process.pid)
+        identities = []
+        for child in [process, *process.children(recursive=True)]:
+            try:
+                identities.append((child.pid, child.create_time()))
+            except psutil.NoSuchProcess:
+                continue
+        if identities == getattr(self, "_registered_process_tree", None):
+            return
+        target = Path(_process_registry) / f"{process.pid}.json"
+        staged = target.with_suffix(".tmp")
+        staged.write_text(json.dumps(identities))
+        staged.replace(target)
+        self._registered_process_tree = identities
 
     @property
     def isrunning(self):
@@ -433,7 +458,10 @@ class RayUIAPI:
             rml_path (str): path to the rml file
         """
         self._simulation_done = False
-        return self._cmd_io("load", self._quote_arg(rml_path), **kwargs)
+        result = self._cmd_io("load", self._quote_arg(rml_path), **kwargs)
+        if _process_registry is not None:
+            self._runner._record_process_tree()
+        return result
 
     def save(self, rml_path, **kwargs):
         """Save an rml file

@@ -10,11 +10,19 @@ All notable changes to this project will be documented in this file.
   - `numberRays` is read from `<lab><tracing>` when present. A source's `numberRays` is an alias for this central value, as in RAY-UI. `RMLFile.number_rays()`, `RMLFile.sources()` and `RMLFile.version` were added.
 
 ### Changed
+
+- Workers reuse RAY-UI between points while its process tree stays within a memory budget. The scheduler fills available slots as points finish. On macOS with RAY-UI 161.1024 and two workers, median wall time for a 40-point mixed-ray sweep fell from 33.20 s to 31.51 s across three trials per revision.
+- Cleanup reads one-row analysis exports in groups. Median cleanup time for 96 points, 20 repeats and two exports fell from 3.319 s to 0.554 s. See the [benchmark runbook](tests/manual_tests/rayui_performance.md) for individual timings and reproduction steps.
 - All beamline loops (simulation toggles, recipes, inspect, rayx pre-update, postprocessing) use `beamline.objects()`, so group members are included.
 - Parameter paths no longer contain chapters or groups (`lab.beamline.Toroid.grazingIncAngle`). The central ray count is `lab.tracing.numberRays`; its parameter file is `input_param_tracing_numberRays.dat`.
 - Scanning a derived `world*` parameter raises `ValueError`: RAY-UI recalculates these readouts.
 
 ### Fixed
+
+- Recaps join results by simulation number and average each export over its contributing repeats. Missing points retain their scan parameters, blank analysis values and a zero in the new `Contributing repeats` column.
+- Raw-ray analysis preserves the raw CSV on malformed input or a failed output write. Valid empty exports record zero surviving rays. Analyzed files become visible only after a successful write.
+- Interrupted sweeps clean up their own Ray-UI processes. Cleanup checks process ownership and creation time so another concurrent sweep can finish.
+- Grating efficiency corrections follow beamline order and distinguish incoming and outgoing rays at each grating. A failed or incomplete requested correction stops the point before uncorrected analysis is published.
 - Name lookups no longer fail with `KeyError` when a beamline or object has children without a name or ID (for example `<motion>` or a parameter chapter).
 - Unknown XML elements now keep their parent, so their full path is complete.
 - Prevent long, active parallel RAY-UI runs from being mistaken for stalled batches, and report missing analyzed exports after retries.

@@ -7,6 +7,7 @@ are resolved before the parameters are read.
 from __future__ import annotations
 
 import logging
+import math
 from pathlib import Path
 from typing import Any
 
@@ -114,8 +115,7 @@ def read_grating_params(rml_path: str | Path) -> list[dict]:
             layer_thickness_nm = 1.0
 
         if period_lpermm is None or alpha_deg is None:
-            logger.warning("Skipping grating %s: missing lineDensity or alpha in RML", name)
-            continue
+            raise ValueError(f"{name}: missing lineDensity or alpha in RML")
 
         params: dict[str, Any] = {
             "name": name,
@@ -134,11 +134,7 @@ def read_grating_params(rml_path: str | Path) -> list[dict]:
             depth_nm = _float_param(oe, "grooveDepth")
             width_to_period_ratio = _float_param(oe, "grooveRatio")
             if depth_nm is None or width_to_period_ratio is None:
-                logger.warning(
-                    "Skipping laminar grating %s: missing grooveDepth or grooveRatio",
-                    name,
-                )
-                continue
+                raise ValueError(f"{name}: missing grooveDepth or grooveRatio")
             params["depth_nm"] = depth_nm
             params["width_to_period_ratio"] = width_to_period_ratio
 
@@ -146,8 +142,7 @@ def read_grating_params(rml_path: str | Path) -> list[dict]:
             blaze_angle_deg = _float_param(oe, "blazeAngle")
             _float_param(oe, "aspectAngle")
             if blaze_angle_deg is None:
-                logger.warning("Skipping blaze grating %s: missing blazeAngle", name)
-                continue
+                raise ValueError(f"{name}: missing blazeAngle")
             params["blaze_angle_deg"] = blaze_angle_deg
             params["anti_blaze_angle_deg"] = None
 
@@ -186,14 +181,9 @@ def compute_grating_efficiency(
         alpha_deg = params["alpha_deg"]
 
         if energy_ev is None:
-            logger.warning("Skipping grating %s: could not determine photon energy", name)
-            continue
+            raise ValueError(f"{name}: missing photon energy")
         if alpha_deg == 0.0:
-            logger.warning(
-                "Skipping grating %s: alpha=0, RAY-UI may not have resolved angles yet",
-                name,
-            )
-            continue
+            raise ValueError(f"{name}: unresolved grazing angle")
 
         try:
             common = dict(
@@ -234,6 +224,8 @@ def compute_grating_efficiency(
                 run_kwargs["roughness_sigma_nm"] = params["roughness_sigma_nm"]
 
             result = grax.run_simulation(**run_kwargs)
+            if not math.isfinite(result.selected_efficiency) or result.selected_efficiency < 0:
+                raise ValueError(f"Invalid efficiency {result.selected_efficiency}")
             results[name] = {
                 "energy_ev": float(energy_ev),
                 "grazing_angle_deg": grazing_angle_deg,
@@ -249,9 +241,35 @@ def compute_grating_efficiency(
                 diffraction_order,
             )
         except Exception as exc:
-            logger.warning("graxpy simulation failed for grating %s: %s", name, exc)
+            raise RuntimeError(f"graxpy failed for grating {name} in {rml_path}") from exc
 
     return results
+
+
+def export_efficiencies(rml_path, **solver_options):
+    """Build incoming and outgoing corrections in beamline order."""
+    params = read_grating_params(rml_path)
+    if not params:
+        raise ValueError(f"No qualifying grating for requested efficiency in {rml_path}")
+    write_grating_snippet(rml_path, params, **solver_options)
+    results = compute_grating_efficiency(rml_path, **solver_options)
+    if set(results) != {grating["name"] for grating in params}:
+        raise ValueError(f"Incomplete grating efficiencies for {rml_path}")
+    write_efficiency_csv(rml_path, results)
+    corrections = {}
+    cumulative = 1.0
+    table = None
+    for element in RMLFile(str(rml_path)).beamline.objects():
+        name = element["name"]
+        if table is not None:
+            corrections[name, "RawRaysIncoming"] = table
+        if name in results:
+            result = results[name]
+            cumulative *= result["efficiency_p"]
+            table = pd.DataFrame({"Energy[eV]": [result["energy_ev"]], "Efficiency": [cumulative]})
+        if table is not None:
+            corrections[name, "RawRaysOutgoing"] = table
+    return corrections
 
 
 def elements_after_first_grating(rml_path: str | Path) -> set[str]:

@@ -77,3 +77,54 @@ Use the same Ray-UI build, Python environment, beamline, ray count and export op
 On Linux and Windows, repeat 100 load, trace with analysis, save and outgoing detector export cycles with the 10,000-ray dipole_beamline.rml in one Ray-UI process. Use a fresh export prefix for each point. Sample the child Ray-UI PID after the first export and then every ten exports. Record RSS in MiB (working set on Windows), the OS, and the Ray-UI build. After point 100 leave Ray-UI idle and sample at 20, 40 and 60 seconds. Repeat with a representative production ray count before choosing a worker lifetime. If testing worker recycling, record process IDs and memory before and after each restart and verify each point produces its expected output.
 
 For the supervised pool, check that successive small points share a Ray-UI PID. The worker retires the process tree when its sampled RSS reaches the smaller of 512 MiB and one quarter of currently available RAM divided by worker count. Check that the next point completes with a new PID, including after a large-to-small change in ray count. Record peak RSS separately because the check runs between points.
+
+## Benchmark the scheduler and recap reader
+
+Run each command with the development environment's Python from the repository root.
+Use the same benchmark script on both revisions (baseline commit `65478b9`), with each
+environment importing its own copy of RayPyNG. Use one machine, Ray-UI build, disk, and
+power configuration. Run the benchmarks sequentially and record all trial times.
+
+```text
+python tests/manual_tests/benchmark_rayui_performance.py sweep --points 40 --trials 3
+python tests/manual_tests/benchmark_rayui_performance.py cleanup --points 96 --trials 3
+```
+
+The sweep uses two workers and a 100,000-ray point at the end of each group of ten,
+interspersed with roughly 1,000-ray points. It checks the resulting scan order and
+repeat counts. The cleanup benchmark measures aggregation and file removal after setup.
+It builds 20 rounds and two detector exports per point (3,840 analyzed files at 96
+points), then checks the aggregate columns against the generating formula.
+
+For process ownership, start two independent sweeps in separate output directories and
+cancel the first after both have launched Ray-UI. Record both process trees before
+cancellation. Check that the first tree exits, that the second finishes all requested
+points, and that its tree exits normally. On Linux, include the Xvfb launcher and
+children. On Windows, include Ray-UI under the spawned pool worker.
+
+To isolate scheduling on the updated library, repeat the sweep with `--fixed-batches`
+as the control and without that option for rolling scheduling. Alternate the modes and
+keep the worker count, input sequence, output settings and Ray-UI installation identical.
+
+For installations with the optional RAYX and graxpy engines, check a beamline with two
+qualifying gratings and detectors between and after them. Compare outgoing flux against
+the cumulative product at each detector. Force a solver failure and verify the point
+raises with the grating name and never proceeds to uncorrected analysis.
+
+## macOS reference measurements
+
+macOS 27.0.1 on Apple Silicon, Python 3.12.13, Ray-UI core 161.1024. The table gives
+individual wall times and their medians in seconds. Each sweep timed the public
+`Simulate.run` entry point, including pool startup, trace, export, analysis and recap.
+Each trial used a fresh output directory.
+
+| Workload | Control trials (s) | Updated trials (s) | Control median (s) | Updated median (s) |
+| --- | --- | --- | ---: | ---: |
+| 40 mixed-ray points, two workers, commit 65478b9 versus updated code | 34.540, 33.199, 32.942 | 31.511, 31.573, 31.445 | 33.199 | 31.511 |
+| Same sweep with the scheduler isolated, fixed batches versus rolling submission | 33.349, 33.779, 33.041 | 31.600, 32.012, 31.357 | 33.349 | 31.600 |
+| Cleanup of 96 points × 20 repeats × 2 exports | 3.319, 3.195, 3.324 | 0.544, 0.562, 0.554 | 3.319 | 0.554 |
+
+The scheduler-only experiment used the same updated aggregation code in both modes.
+Trial order was fixed, rolling, rolling, fixed, fixed, rolling. Cleanup timings include
+CSV reading, averaging, result writing and removal of the analyzed inputs. Input generation
+and output verification were outside the timed interval.

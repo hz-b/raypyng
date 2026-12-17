@@ -142,3 +142,76 @@ def test_write_and_aggregate_grating_efficiency_csvs(tmp_path: Path):
 
     assert aggregated == tmp_path / "graxpy_efficiency.csv"
     assert df["grating_name"].tolist() == ["PG", "PG"]
+
+
+def test_cumulative_efficiency_at_each_export(tmp_path, monkeypatch):
+    from raypyng import graxpy_efficiency as module
+    import xml.etree.ElementTree as ET
+    from copy import deepcopy
+
+    path = _write_grating_rml(tmp_path)
+    xml = ET.parse(path)
+    beamline = xml.find("beamline")
+    second = deepcopy(beamline[1])
+    second.set("name", "PG2")
+    beamline.append(second)
+    xml.write(path)
+    results = {
+        name: {
+            "efficiency_p": value,
+            "energy_ev": 750,
+            "grazing_angle_deg": 10,
+            "diffraction_order": 1,
+        }
+        for name, value in [("PG", 0.8), ("PG2", 0.5)]
+    }
+    monkeypatch.setattr(module, "compute_grating_efficiency", lambda *a, **k: results)
+    corrections = module.export_efficiencies(
+        path, fourier_orders=11, x_resolution_nm=0.1, z_resolution_nm=0.1
+    )
+    assert ("PG", "RawRaysIncoming") not in corrections
+    for name in ("PG", "DetectorAtFocus"):
+        assert corrections[name, "RawRaysOutgoing"].Efficiency.iloc[0] == 0.8
+    assert corrections["PG2", "RawRaysIncoming"].Efficiency.iloc[0] == 0.8
+    assert corrections["PG2", "RawRaysOutgoing"].Efficiency.iloc[0] == 0.4
+
+
+def test_solver_failure_propagates(tmp_path, monkeypatch):
+    import pytest
+
+    def fail(**kwargs):
+        raise ValueError("solver failed")
+
+    monkeypatch.setitem(sys.modules, "grax", SimpleNamespace(BlazedGrating=fail))
+    with pytest.raises(RuntimeError, match="PG") as caught:
+        compute_grating_efficiency(_write_grating_rml(tmp_path))
+    assert str(caught.value.__cause__) == "solver failed"
+
+
+def test_rayx_point_propagates_requested_correction_failure(tmp_path, monkeypatch):
+    import pytest
+    from raypyng import graxpy_efficiency, rayx_runner
+    from raypyng.simulate import run_rml_func_rayx
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("graxpy failed for grating PG2")
+
+    monkeypatch.setattr(rayx_runner, "_rayui_update_rml", lambda *args, **kwargs: None)
+    monkeypatch.setattr(graxpy_efficiency, "export_efficiencies", fail)
+    point = (
+        str(tmp_path / "point.rml"),
+        False,
+        False,
+        True,
+        None,
+        False,
+        None,
+        None,
+        True,
+        3,
+        0.1,
+        0.1,
+    )
+    with pytest.raises(RuntimeError, match="grating PG2"):
+        run_rml_func_rayx((point, []))
+    assert not list(tmp_path.glob("*.dat"))

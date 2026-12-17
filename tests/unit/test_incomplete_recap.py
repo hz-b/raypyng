@@ -37,3 +37,25 @@ def test_incomplete_recap(tmp_path, missing):
         assert recap.loc[1, "Contributing repeats"] == 1
         assert recap.loc[1, "PhotonEnergy"] == 600
         assert recap.loc[1, "metric"] == 1
+
+
+def test_cleanup_handles_quoted_text_missing_metrics_and_reordered_columns(tmp_path):
+    pair = ("Detector", "RawRaysOutgoing")
+    pd.DataFrame({"Simulation Number": [3, 5]}).to_csv(tmp_path / "looper.csv", index=False)
+    for rnd in range(2):
+        folder = tmp_path / f"round_{rnd}"
+        folder.mkdir()
+        for index in (3, 5):
+            frame = pd.DataFrame(
+                {"description": ["detector, A"], "metric": [index + rnd], "unknown": [float("nan")]}
+            )
+            if index == 5:
+                frame = frame[["unknown", "metric", "description"]]
+            frame.to_csv(
+                folder / f"{index}_Detector_analyzed_rays_RawRaysOutgoing.dat", index=False
+            )
+    PostProcess().cleanup(str(tmp_path), 2, [pair])
+    result = pd.read_csv(tmp_path / "Detector_RawRaysOutgoing.csv").set_index("Simulation Number")
+    assert result["description"].to_dict() == {3: "detector, A", 5: "detector, A"}
+    assert result["metric"].to_dict() == {3: 3.5, 5: 5.5}
+    assert result["unknown"].isna().all()
