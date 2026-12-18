@@ -234,7 +234,7 @@ def test_wait_for_simulation_batch_updates_progress_when_late_artifact_appears(
         lambda pending, timeout, return_when: (set(), set(pending)),
     )
     monkeypatch.setattr(sim, "_is_simulation_missing", lambda *_args: True)
-    artifact_states = iter([True, False])
+    artifact_states = iter([False, False, True, False])
     monkeypatch.setattr(sim, "_sim_output_is_fresh", lambda *_args: next(artifact_states, False))
 
     params = ("dummy.rml", False, False, False, None, False, None, None, False, 15, 0.1, 0.1)
@@ -425,22 +425,18 @@ def test_validate_analyzed_exports_reports_raw_and_expected_paths(tmp_path):
     assert "0_ExitSlit-RawRaysIncoming.csv" in message
 
 
-def test_cleanup_child_processes_kills_new_orphaned_rayui_but_preserves_baseline(
-    sim, monkeypatch
-):
-    sim._rayui_baseline_pids = {11}
+def test_cleanup_uses_pool_registry_and_checks_pid_reuse(sim, tmp_path, monkeypatch):
     terminated = []
 
-    class FakeProc:
+    class FakeProcess:
         def __init__(self, pid):
             self.pid = pid
-            self.info = {"name": "Ray-UI", "cmdline": ["Ray-UI", "-b"]}
 
-        def name(self):
-            return "Ray-UI"
+        def create_time(self):
+            return 100
 
-        def cmdline(self):
-            return ["Ray-UI", "-b"]
+        def is_running(self):
+            return self.pid not in terminated
 
         def terminate(self):
             terminated.append(self.pid)
@@ -448,14 +444,68 @@ def test_cleanup_child_processes_kills_new_orphaned_rayui_but_preserves_baseline
         def wait(self, timeout):
             return None
 
-    current = SimpleNamespace(children=lambda recursive=True: [])
-    monkeypatch.setattr(simulate_module.psutil, "Process", lambda: current)
-    monkeypatch.setattr(
-        simulate_module.psutil,
-        "process_iter",
-        lambda *_args, **_kwargs: [FakeProc(11), FakeProc(22)],
-    )
-
+    # 11 belongs to the pool. 22 has since been reused; 33 is another run.
+    (tmp_path / "worker.json").write_text("[[11, 100], [22, 50]]")
+    monkeypatch.setattr(simulate_module.psutil, "Process", FakeProcess)
+    sim._collect_registered_processes(tmp_path)
     sim.cleanup_child_processes()
+    assert terminated == [11]
 
-    assert terminated == [22]
+
+def test_refill_starts_new_points_while_a_slow_point_is_pending(sim, monkeypatch):
+    submitted = []
+    sizes = []
+
+    def submit(func, point):
+        future = Future()
+        future.set_result((1.0, point[0][0]))
+        submitted.append(future)
+        return future
+
+    def complete_one(pending, **kwargs):
+        sizes.append(len(pending))
+        # Simulate the first point taking longer than the six other points.
+        done = next((f for f in submitted[1:] if f in pending), submitted[0])
+        return {done}, pending - {done}
+
+    sim._simulations_duration_total = 0
+    sim._workers = 2
+    sim._batch_number = 0
+    sim.logger = SimpleNamespace(info=lambda *args: None)
+    monkeypatch.setattr(simulate_module, "wait", complete_one)
+    monkeypatch.setattr(sim, "_update_progress_bar", lambda *args: None)
+    points = [((str(i),), []) for i in range(7)]
+    durations = []
+    sim._wait_for_simulation_batch(
+        durations, points[:2], SimpleNamespace(submit=submit), None, iter(points[2:])
+    )
+    assert sizes == [2] * 6 + [1]
+    assert len(durations) == len(submitted) == 7
+
+
+def test_stalled_pool_is_retired_before_more_work_is_submitted(sim, monkeypatch):
+    sim.batch_size = 1
+    sim.logger = SimpleNamespace(info=lambda *args: None)
+    events = []
+    pool_ids = iter(range(3))
+    monkeypatch.setattr(simulate_module, "ProcessPoolExecutor", lambda **kwargs: next(pool_ids))
+    monkeypatch.setattr(sim, "_missing_simulations_for_round", lambda rnd: [0, 1])
+    monkeypatch.setattr(sim, "_round_points", lambda *args: iter([0, 1]))
+    monkeypatch.setattr(sim, "_final_check_on_simulations_and_shutdown", lambda bar: (False, bar))
+
+    def submit(durations, batch, executor, pbar, more_points, progress_directory):
+        events.append(("submit", executor, batch))
+        sim._executor_has_unfinished_futures = executor == 0
+
+    def shutdown(executor, rerun_missing):
+        events.append(("shutdown", executor, sim._executor_has_unfinished_futures))
+
+    monkeypatch.setattr(sim, "_wait_for_simulation_batch", submit)
+    monkeypatch.setattr(sim, "_shutdown_executor", shutdown)
+    sim._execute_simulations(1, False, 2, None)
+    assert events == [
+        ("submit", 0, [0]),
+        ("shutdown", 0, True),
+        ("submit", 1, [1]),
+        ("shutdown", 1, False),
+    ]

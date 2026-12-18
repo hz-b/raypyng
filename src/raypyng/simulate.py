@@ -1,4 +1,5 @@
 import csv
+import hashlib
 import itertools
 import json
 import logging
@@ -6,12 +7,14 @@ import multiprocessing
 import os
 import re
 import shutil
-import signal
 import sys
+import tempfile
 import time
 import traceback
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from contextlib import suppress
+from multiprocessing.util import Finalize
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -32,6 +35,7 @@ _ETA_NRAYS_CALIBRATION_POINTS = (
 )
 _ETA_SAFETY_FACTOR = 4.0
 _ETA_MIN_SECONDS = 5.0
+_STREAMED_RAY_DATASETS = {"RawRaysIncoming", "RawRaysOutgoing", "RawRaysBeam"}
 
 
 class _ReadOnlyList(list):
@@ -365,15 +369,17 @@ class SimulationParams:
         # Unpack independent parameters and their value lists
         keys, value_lists = zip(*self.ind_param_values, strict=False)
 
-        # Generate all combinations of independent values
-        self._calc_number_sim()
+        # Each round and each retry must start with the same dependent values.
+        buffers = [
+            RingBuffer(buffer._data, skip=buffer._skip) for buffer in self.dep_value_dependency
+        ]
         # Loop through each simulation index
         for values_combination in itertools.product(*value_lists):
             # Start with independent parameters
             simulation_params = dict(zip(keys, values_combination, strict=False))
             if self.dep_par:
                 for value_index, dep_par in enumerate(self.dep_par):
-                    simulation_params[dep_par] = self.dep_value_dependency[value_index].next()
+                    simulation_params[dep_par] = buffers[value_index].next()
             yield simulation_params
 
 
@@ -461,7 +467,7 @@ class Simulate:
             300.0  # max idle secs; updated live in _wait_for_simulation_batch
         )
         self._batch_number = None
-        self._rayui_baseline_pids = set()
+        self._owned_rayui_processes = set()
 
         self._simulation_name = None  # Custom simulation name
         self._exports = []  # Files to export after simulation
@@ -1067,6 +1073,8 @@ class Simulate:
         Returns:
             bool: True if the simulation is missing any export files, False otherwise.
         """
+        if repeat < getattr(self, "_completed_repeat_count", 0):
+            return False
         round_folder = "round_" + str(repeat)
         folder = os.path.join(self.sim_path, round_folder)
         for export_config in self._exports_list:
@@ -1086,6 +1094,8 @@ class Simulate:
 
     def _missing_simulations_for_round(self, round_number):
         """Return missing simulation indices for a round using a single directory scan."""
+        if round_number < getattr(self, "_completed_repeat_count", 0):
+            return []
         round_folder = os.path.join(self.sim_path, "round_" + str(round_number))
         expected_ids = set(range(self.sp._calc_number_sim()))
 
@@ -1107,16 +1117,12 @@ class Simulate:
             for entry in entries:
                 if not entry.is_file():
                     continue
-                filename = entry.name
                 for suffix in expected_suffixes:
-                    if not filename.endswith(suffix):
-                        continue
-                    sim_index = filename[: -len(suffix)].split("_", 1)[0]
-                    if sim_index.isdigit():
-                        sim_index = int(sim_index)
-                        if sim_index in expected_ids:
-                            found_per_export[suffix].add(sim_index)
-                    break
+                    if entry.name.endswith(suffix):
+                        prefix = entry.name[: -len(suffix)]
+                        if prefix.isdigit() and int(prefix) in expected_ids:
+                            found_per_export[suffix].add(int(prefix))
+                        break
 
         completed_ids = expected_ids.copy()
         for suffix, found_ids in found_per_export.items():
@@ -1126,7 +1132,12 @@ class Simulate:
             )
             completed_ids &= found_ids
 
-        return sorted(expected_ids - completed_ids)
+        unfinished = {
+            index
+            for repeat, index in getattr(self, "_unfinished_attempts", ())
+            if repeat == round_number
+        }
+        return sorted((expected_ids - completed_ids) | unfinished)
 
     def _make_exports_list(self, sim_number, round_n):
         exports_list = []
@@ -1290,15 +1301,15 @@ class Simulate:
             multiprocessing (int or str, optional): Number of processes for parallel execution,
                                                     or 'auto'/'max' to derive it from available
                                                     CPUs and RAM. Defaults to 1.
-            force (bool, optional): Force re-execution of simulations.
-                                                    Defaults to False.
+            force (bool, optional): Re-execute completed simulations. By default, matching
+                analyzed rounds are reused when increasing repeat.
             overwrite_rml (bool, optional): Overwrite existing RML files. Defaults to True.
             force_exit (bool, optional): emergency fallback that calls os._exit when the
                                             simulations are complete. Defaults to False.
-            remove_rawrays (bool, optional): removes RawRaysIncoming and RawRaysOutgoing files,
-                                                if present.
-            remove_round_folders (bool, optional): remove the round folders after the simulations
-                                                    are done.
+            remove_rawrays (bool, optional): Stream raw rays for analysis on supported RAY-UI
+                builds. Disk-based exports are removed after analysis when this is True.
+            remove_round_folders (bool, optional): Remove round directories after the run.
+                Raypyng keeps running totals in a single repeat metadata file.
         """
         multiprocessing = self._resolve_multiprocessing_workers(multiprocessing)
         self._validate_windows_multiprocessing_runtime(multiprocessing)
@@ -1313,8 +1324,7 @@ class Simulate:
             raise Exception(
                 "Setting remove_rawrays to True is allowed only raypyng_analysis is set to True"
             )
-        if remove_rawrays:
-            self.remove_rawrays = remove_rawrays
+        self.remove_rawrays = remove_rawrays
         self._setup_simulation_environment(recipe)
         self._validate_run_configuration()
 
@@ -1343,7 +1353,7 @@ class Simulate:
         self._batch_number = 0
         self._workers = multiprocessing
         self.batch_size = int(self._workers) * 5
-        self._prepare_simulation_environment(overwrite_rml)
+        self._prepare_simulation_environment(overwrite_rml, force=force)
         self._init_logging()
         if getattr(self, "_initial_eta_seed", None):
             self.logger.info(
@@ -1355,7 +1365,6 @@ class Simulate:
         total_simulations = self.sp._calc_number_sim() * self.repeat
         self.simulations_checked = False
         self._executor_has_unfinished_futures = False
-        self._rayui_baseline_pids = self._rayui_process_pids()
 
         pbar = self._initialize_progress_bar(total_simulations, description="Simulations Completed")
         self._seed_progress_bar_eta(pbar)
@@ -1375,7 +1384,13 @@ class Simulate:
         if self.raypyng_analysis:
             self.logger.info("Starting cleanup")
             pp = PostProcess()
-            pp.cleanup(self.sim_path, self.repeat, export_pairs=self._exports_list)
+            pp.cleanup(
+                self.sim_path,
+                self.repeat,
+                export_pairs=self._exports_list,
+                repeat_state=self._repeat_state,
+            )
+            self._completed_repeat_count = self._repeat_state["rounds"]
             self.logger.info("Done with the cleanup")
             if self.analyze is False and self.raypyng_analysis is True:
                 self.logger.info("Create Pandas Recap Files")
@@ -1426,81 +1441,29 @@ class Simulate:
             return True
         return any(marker in name or marker in cmdline for marker in rayui_markers)
 
-    @classmethod
-    def _rayui_process_pids(cls):
-        """Return current Ray-UI/Xvfb PIDs for run-scoped cleanup tracking."""
-        pids = set()
-        for proc in psutil.process_iter(["pid", "name", "cmdline"]):
-            try:
-                if cls._is_rayui_or_xvfb_process(proc):
-                    pids.add(proc.pid)
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
-                continue
-        return pids
+    def _collect_registered_processes(self, directory):
+        for record in Path(directory).glob("*.json"):
+            for pid, created in json.loads(record.read_text()):
+                with suppress(psutil.NoSuchProcess, psutil.AccessDenied):
+                    process = psutil.Process(pid)
+                    if process.create_time() == created:
+                        self._owned_rayui_processes.add(process)
 
     def cleanup_child_processes(self):
-        """Clean up leftover RAY-UI and Xvfb processes.
-
-        Only RAY-UI/Xvfb processes are targeted; the multiprocessing
-        resource_tracker and the executor's worker processes are left alone.
-        """
-        current_process = psutil.Process()
-        children = current_process.children(recursive=True)
-        announced_cleanup = False
-
-        # Terminate only leftover RAY-UI / Xvfb child processes
-        for child in children:
-            if not self._is_rayui_or_xvfb_process(child):
-                continue
+        """Reap only processes observed under this simulation's executor workers."""
+        for child in list(self._owned_rayui_processes):
             try:
-                if not announced_cleanup:
-                    print("Terminating leftover RAY-UI processes...")
-                    announced_cleanup = True
-                child.terminate()
-                child.wait(timeout=3)
-            except psutil.NoSuchProcess:
-                continue
+                if child.is_running():
+                    child.terminate()
+                    child.wait(timeout=3)
             except psutil.TimeoutExpired:
-                # On macOS SIGKILL on a GUI app triggers the crash reporter dialog;
-                # leave it to be reaped rather than force-killing.
                 if sys.platform != "darwin":
-                    try:
+                    with suppress(psutil.NoSuchProcess, psutil.AccessDenied):
                         child.kill()
-                    except psutil.NoSuchProcess:
-                        pass
-
-        # Now target specific Xvfb processes with display numbers higher than 3000
-        for proc in psutil.process_iter(["pid", "name", "cmdline"]):
-            if proc.pid in self._rayui_baseline_pids:
-                continue
-            if self._is_rayui_or_xvfb_process(proc):
-                try:
-                    if not announced_cleanup:
-                        print("Terminating leftover RAY-UI processes...")
-                        announced_cleanup = True
-                    proc.terminate()
-                    proc.wait(timeout=3)
-                except psutil.NoSuchProcess:
-                    continue
-                except psutil.TimeoutExpired:
-                    if sys.platform != "darwin":
-                        with suppress(psutil.NoSuchProcess):
-                            proc.kill()
-                continue
-            if "Xvfb" in proc.info["name"]:
-                cmdline = proc.info["cmdline"]
-                if len(cmdline) > 1:
-                    display_part = cmdline[1]  # The part of the cmdline where ':XXXX' is expected
-                    if display_part.startswith(":") and display_part[1:].isdigit():
-                        display_number = int(display_part[1:])
-                        if display_number > 3000:
-                            # print(f"Killing Xvfb process on display {display_number}
-                            # with PID {proc.pid}")
-                            os.kill(proc.pid, signal.SIGTERM)  # Terminate the Xvfb process
-                            try:
-                                proc.wait(timeout=3)  # Wait for the process to terminate
-                            except psutil.TimeoutExpired:
-                                proc.kill()  # Force kill if not terminated after timeout
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                pass
+            if not child.is_running():
+                self._owned_rayui_processes.discard(child)
 
     def _terminate_executor_processes(self, executor):
         worker_pids = []
@@ -1515,6 +1478,7 @@ class Simulate:
                 for child in worker_process.children(recursive=True):
                     if not self._is_rayui_or_xvfb_process(child):
                         continue
+                    self._owned_rayui_processes.add(child)
                     with suppress(psutil.NoSuchProcess, psutil.AccessDenied):
                         child.terminate()
                     with suppress(psutil.TimeoutExpired, psutil.NoSuchProcess, psutil.AccessDenied):
@@ -1573,7 +1537,12 @@ class Simulate:
             res = pd.read_csv(oe_path, comment=None, header=0, index_col=False)
             # Manually remove the '#' from the first column name
             res.columns = [col.replace("#", "").strip() for col in res.columns]
-            res_combined = pd.concat([looper, res], axis=1)
+            res_combined = looper.merge(
+                res, on="Simulation Number", how="left", validate="one_to_one"
+            )
+            res_combined["Contributing repeats"] = (
+                res_combined["Contributing repeats"].fillna(0).astype(int)
+            )
             res_combined = res_combined.loc[:, ~res_combined.columns.str.contains("^Unnamed")]
             res_combined.to_csv(os.path.join(self.sim_path, f"{export}_{in_out}.csv"))
             # Issue E: cache columns so _write_analysis_metadata_file avoids a re-read
@@ -1660,6 +1629,7 @@ class Simulate:
     def _unit_for_output_column(self, column_name):
         analysis_units = {
             "Simulation Number": "index",
+            "Contributing repeats": "count",
             "SourcePhotonFlux": "photons/s",
             "SourceBandwidth": "eV",
             "NumberRaysSurvived": "count",
@@ -1739,7 +1709,7 @@ class Simulate:
             if os.path.exists(to_be_removed):
                 os.remove(to_be_removed)
 
-    def _prepare_simulation_environment(self, overwrite_rml):
+    def _prepare_simulation_environment(self, overwrite_rml, *, force=False):
         """
         Prepares the simulation environment based on a given recipe and file management options.
 
@@ -1749,10 +1719,86 @@ class Simulate:
         """
         self.overwrite_rml = overwrite_rml
         self._initialize_simulation_directory()
+        self._repeat_state = self._load_repeat_state(force) if self.raypyng_analysis else None
+        self._completed_repeat_count = self._repeat_state["rounds"] if self._repeat_state else 0
         self._save_parameters_to_file(self.sim_path)
         self._remove_recap_files()
+        self._recap_header_written = False
         self._initial_eta_seed = self._build_initial_eta_seed()
         self._print_simulations_info()
+
+    def _repeat_signature(self):
+        independent = [
+            (param.get_full_path(), list(map(str, values)))
+            for param, values in self.sp.ind_param_values
+        ]
+        dependent = [
+            (param.get_full_path(), buffer._skip, list(map(str, buffer._data)))
+            for param, buffer in zip(self.sp.dep_par, self.sp.dep_value_dependency, strict=True)
+        ]
+        scanned = {id(param) for param in (*self.sp.ind_par, *self.sp.dep_par)}
+
+        def beamline_definition(element):
+            attrs = dict(element.attributes().original())
+            text = element.cdata
+            if id(element) in scanned:
+                # The scheduler assigns these values before writing each point.
+                attrs.pop("enabled", None)
+                attrs.pop("auto", None)
+                text = None
+            return (
+                element.original_name(),
+                attrs,
+                text,
+                [beamline_definition(child) for child in element.children()],
+            )
+
+        definition = {
+            "schema": 1,
+            "beamline": beamline_definition(self.rml._root),
+            "independent": independent,
+            "dependent": dependent,
+            "exports": self._exports_list,
+            "engine": self._engine,
+            "ray_path": self.ray_path,
+            "analyze": self.analyze,
+            "overwrite_rml": self.overwrite_rml,
+            "efficiency": (
+                None if self.efficiency is None else self.efficiency.to_json(orient="split")
+            ),
+            "undulator": (
+                None
+                if self.undulator_table is None
+                else self.undulator_table.to_json(orient="split")
+            ),
+            "graxpy": (
+                self.graxpy_efficiency,
+                self.graxpy_fourier_orders,
+                self.graxpy_x_resolution_nm,
+                self.graxpy_z_resolution_nm,
+            ),
+        }
+        definition = json.dumps(definition, sort_keys=True, default=str)
+        return hashlib.sha256(definition.encode()).hexdigest()
+
+    def _load_repeat_state(self, force):
+        signature = self._repeat_signature()
+        state = {"signature": signature, "rounds": 0, "totals": {}}
+        metadata = Path(self.sim_path) / "raypyng_repeat_metadata.json"
+        if force or not metadata.is_file():
+            return state
+        saved = json.loads(metadata.read_text(encoding="utf-8"))
+        if saved["signature"] != signature:
+            raise ValueError(
+                "Saved repeat metadata belongs to a different setup. Use a new simulation name "
+                "or run with force=True to replace the saved results."
+            )
+        if saved["rounds"] > self.repeat:
+            raise ValueError(
+                f"Already aggregated {saved['rounds']} rounds. Set repeat to at least that "
+                "number, or run with force=True to replace the saved results."
+            )
+        return saved
 
     def _find_source_with_number_rays(self):
         for oe in self._rml.beamline.objects():
@@ -1865,56 +1911,53 @@ class Simulate:
         rerun_missing = False
         rerun_pbar = None
 
+        if update_reacap_files:
+            self._unfinished_attempts = set()
+        registry = tempfile.TemporaryDirectory(prefix="raypyng-workers-")
         try:
             mp_context = self._select_process_pool_context()
-            executor = ProcessPoolExecutor(max_workers=num_workers, mp_context=mp_context)
-            simulation_params_batch = []
-            batch_length = 0
-            remaining_simulations = total_simulations
             for round_number in range(self.repeat):
                 self.logger.info(f"Start round {round_number}")
-                missing_in_round = set(self._missing_simulations_for_round(round_number))
-                for sim_number, params in enumerate(self.sp.simulation_parameters_generator()):
-                    if round_number == 0 and update_reacap_files is True:
-                        self._update_simulation_recap_files(params, sim_number)
-                    if sim_number in missing_in_round or force:
-                        self._prepare_and_submit_simulation(
-                            params,
-                            sim_number,
-                            round_number,
-                            simulation_params_batch,
-                            executor,
-                            force,
+                missing = set(self._missing_simulations_for_round(round_number))
+                points = self._round_points(
+                    round_number, missing, force, update_reacap_files, update_pbar_for_present, pbar
+                )
+                while batch := list(itertools.islice(points, self.batch_size)):
+                    if executor is None:
+                        executor = ProcessPoolExecutor(
+                            max_workers=num_workers,
+                            mp_context=mp_context,
+                            initializer=_initialize_rayui_worker,
+                            initargs=(num_workers, registry.name),
                         )
-                    elif update_pbar_for_present:
-                        pbar.update(1)
-                    batch_length += 1
-                    remaining_simulations -= 1
-                    if batch_length == self.batch_size or remaining_simulations == 0:
-                        self._wait_for_simulation_batch(
-                            simulations_durations,
-                            simulation_params_batch,
-                            executor,
-                            pbar,
-                        )
-                        self.logger.info(f"Waiting For batch, {self.batch_size} simulations to go")
-                        batch_length = 0
-                    if remaining_simulations == 0:
-                        self.logger.info(
-                            f"Remaining simulations {remaining_simulations}, "
-                            "stopping the simulations loop"
-                        )
-                        rerun_missing, rerun_pbar = self._final_check_on_simulations_and_shutdown(
-                            pbar
-                        )
-                        break
-        except Exception as e:
+                    self._wait_for_simulation_batch(
+                        simulations_durations,
+                        batch,
+                        executor,
+                        pbar,
+                        more_points=points,
+                        progress_directory=registry.name,
+                    )
+                    if self._executor_has_unfinished_futures:
+                        # A timed-out running future cannot be cancelled. Retire this
+                        # pool before sending more points so the queue stays bounded.
+                        self._shutdown_executor(executor, rerun_missing=False)
+                        executor = None
+                        self._executor_has_unfinished_futures = False
+            rerun_missing, rerun_pbar = self._final_check_on_simulations_and_shutdown(pbar)
+        except BaseException as e:
+            self._executor_has_unfinished_futures = True
             traceback.print_exc()
             self.logger.info(f"Error in _execute simulations: {e}")
             raise
         finally:
-            if executor is not None:
-                self._shutdown_executor(executor, rerun_missing)
+            try:
+                if executor is not None:
+                    self._shutdown_executor(executor, rerun_missing)
+            finally:
+                self._collect_registered_processes(registry.name)
+                registry.cleanup()
+                self.cleanup_child_processes()
         if rerun_missing:
             self._execute_simulations(
                 self._workers,
@@ -1970,20 +2013,16 @@ class Simulate:
 
         return False, old_pbar
 
-    def _prepare_and_submit_simulation(
-        self, params, sim_number, round_number, simulation_params_batch, executor, force
-    ):
-        """
-        Prepares and submits a single simulation for execution.
+    def _round_points(self, round_number, missing, force, update_recap, update_present, pbar):
+        for sim_number, params in enumerate(self.sp.simulation_parameters_generator()):
+            if round_number == 0 and update_recap:
+                self._update_simulation_recap_files(params, sim_number)
+            if sim_number in missing or force:
+                yield self._prepare_point(params, sim_number, round_number)
+            elif update_present:
+                pbar.update(1)
 
-        Args:
-            params (dict): Parameters for the current simulation.
-            sim_number (int): Simulation number within the current batch.
-            round_number (int): Current round of simulations.
-            simulation_params_batch (list): Batch of simulation parameters for submission.
-            executor (ProcessPoolExecutor): Executor for multiprocessing.
-            force (bool): Force re-execution of simulations.
-        """
+    def _prepare_point(self, params, sim_number, round_number):
         rml_file_path = self._generate_rml_file(sim_number, round_number, params)
         exp_list = self._make_exports_list(sim_number, round_number)
         simulation_params = (
@@ -2003,11 +2042,17 @@ class Simulate:
             ),
             exp_list,
         )
-        simulation_params_batch.append(simulation_params)
         self.logger.info(f"Prepared sim number: {sim_number}: {rml_file_path}")
+        return simulation_params
 
     def _wait_for_simulation_batch(
-        self, simulations_durations, simulation_params_batch, executor, pbar
+        self,
+        simulations_durations,
+        simulation_params_batch,
+        executor,
+        pbar,
+        more_points=(),
+        progress_directory=None,
     ):
         """
         Waits for a batch of simulations to complete and updates the progress bar.
@@ -2048,15 +2093,31 @@ class Simulate:
                 continue
 
         def progress_snapshot():
-            return {round_n: self._round_progress_fingerprint(round_n) for round_n in batch_rounds}
+            files = {round_n: self._round_progress_fingerprint(round_n) for round_n in batch_rounds}
+            streamed = {}
+            if progress_directory is not None:
+                for path in Path(progress_directory).glob("*.progress"):
+                    with suppress(OSError):
+                        streamed[path.name] = path.stat().st_mtime_ns
+            return files, streamed
 
         last_progress_snapshot = progress_snapshot()
 
+        more_points = iter(more_points)
         while pending:
             done, pending = wait(pending, timeout=5.0, return_when=FIRST_COMPLETED)
             for future in done:
                 try:
                     sim_duration, rml_filename = future.result()
+                    if getattr(self, "_unfinished_attempts", None):
+                        _, exports = futures[future]
+                        if exports:
+                            _, _, folder, prefix = exports[0]
+                            key = (
+                                int(Path(folder).name.removeprefix("round_")),
+                                int(prefix.rstrip("_")),
+                            )
+                            self._unfinished_attempts.discard(key)
                     simulations_durations.append(sim_duration)
                     self._simulations_duration_total += sim_duration
                     avg = self._simulations_duration_total / len(simulations_durations)
@@ -2077,10 +2138,18 @@ class Simulate:
                     self._advance_progress_bar_for_failure(simulations_durations, pbar)
                     raise
 
+            for future in done:
+                del futures[future]
+            for point in itertools.islice(more_points, len(done)):
+                replacement = executor.submit(func, point)
+                futures[replacement] = point
+                pending.add(replacement)
+                remaining_simulations += 1
+
             if pending and (time.monotonic() - last_completion) >= max_idle_secs:
                 # No future has returned, but the workers may still be tracing or
-                # streaming a large export to disk.  Only treat this as a stall if
-                # nothing on disk changed either.
+                # writing an export or transferring a raw array. Check both kinds
+                # of progress before treating the idle window as a stall.
                 snapshot = progress_snapshot()
                 if snapshot != last_progress_snapshot:
                     last_progress_snapshot = snapshot
@@ -2137,14 +2206,17 @@ class Simulate:
                 future.cancel()
             missing_sims = []
             try:
-                for sim in simulation_params_batch:
+                for future in timed_out_futures:
+                    sim = futures[future]
                     _, exp_list = sim
                     exp = exp_list[0]
                     round_n = int(re.findall(r"(?<=round_)\d+", exp[-2])[0])
                     sim_n = int(re.findall(r"\d+", exp[-1])[0])
                     sim_file = sim[0][0]
-                    if self._is_simulation_missing(sim_n, round_n):
+                    if not self._sim_output_is_fresh(sim_n, round_n, batch_clock_start):
                         missing_sims.append((sim_n, round_n, sim_file))
+                    elif hasattr(self, "_unfinished_attempts"):
+                        self._unfinished_attempts.discard((round_n, sim_n))
             except Exception as e:
                 self.logger.info(f"Exception building missing-sim list: {e}")
 
@@ -2194,6 +2266,11 @@ class Simulate:
                             f"{time.monotonic() - last_progress:.0f}s with no on-disk progress"
                         )
                         break
+                if hasattr(self, "_unfinished_attempts"):
+                    self._unfinished_attempts.difference_update(found_simulations)
+                    self._unfinished_attempts.update(
+                        (round_n, sim_n) for sim_n, round_n, _ in missing_sims
+                    )
                 found = n_missing - len(missing_sims)
                 self.logger.info(f"Post-timeout: {found}/{n_missing} sims appeared")
 
@@ -2325,42 +2402,16 @@ def run_rml_func_rayx(parameters):
     from .rayx_runner import RayXAPI, _rayui_update_rml
 
     _rayui_update_rml(rml_filename, ray_path=_ray_path, hide=_hide)
-    graxpy_eff_df = None
-    downstream_elements: set[str] = set()
+    corrections = {}
     if graxpy_efficiency:
-        from .graxpy_efficiency import (
-            compute_grating_efficiency,
-            elements_after_first_grating,
-            read_grating_params,
-            write_efficiency_csv,
-            write_grating_snippet,
-        )
+        from .graxpy_efficiency import export_efficiencies
 
-        try:
-            grating_params_list = read_grating_params(rml_filename)
-            write_grating_snippet(
-                rml_filename,
-                grating_params_list,
-                fourier_orders=graxpy_fourier_orders,
-                x_resolution_nm=graxpy_x_resolution_nm,
-                z_resolution_nm=graxpy_z_resolution_nm,
-            )
-            efficiencies = compute_grating_efficiency(
-                rml_filename,
-                fourier_orders=graxpy_fourier_orders,
-                x_resolution_nm=graxpy_x_resolution_nm,
-                z_resolution_nm=graxpy_z_resolution_nm,
-            )
-            write_efficiency_csv(rml_filename, efficiencies)
-            if efficiencies:
-                combined = 1.0
-                energy_ev = next(iter(efficiencies.values()))["energy_ev"]
-                for r in efficiencies.values():
-                    combined *= r["efficiency_p"]
-                graxpy_eff_df = pd.DataFrame({"Energy[eV]": [energy_ev], "Efficiency": [combined]})
-                downstream_elements = elements_after_first_grating(rml_filename)
-        except Exception as e:
-            print(f"WARNING! graxpy efficiency failed for {rml_filename}: {e}")
+        corrections = export_efficiencies(
+            rml_filename,
+            fourier_orders=graxpy_fourier_orders,
+            x_resolution_nm=graxpy_x_resolution_nm,
+            z_resolution_nm=graxpy_z_resolution_nm,
+        )
     api = RayXAPI()
     pp = PostProcess()
     try:
@@ -2370,12 +2421,7 @@ def run_rml_func_rayx(parameters):
             api.export(*export_params, timeout=60)
         if raypyng_analysis:
             for export_params in exports:
-                element_name = export_params[0]
-                eff = (
-                    graxpy_eff_df
-                    if graxpy_eff_df is not None and element_name in downstream_elements
-                    else efficiency
-                )
+                eff = corrections.get(tuple(export_params[:2]), efficiency)
                 pp.postprocess_RawRays(
                     *export_params,
                     rml_filename,
@@ -2389,6 +2435,70 @@ def run_rml_func_rayx(parameters):
         print(f"ERROR! Got exception while processing {rml_filename}: {e}", flush=True)
         raise
     return time.time() - st, rml_filename
+
+
+class _RayUIWorker:
+    """Own one process in this pool worker and retire it between points."""
+
+    def __init__(self, workers, registry=None):
+        self.workers = workers
+        self.progress_path = Path(registry) / f"{os.getpid()}.progress" if registry else None
+        self.last_progress = float("-inf")
+        self.runner = None
+        self.api = None
+
+    def report_progress(self):
+        now = time.monotonic()
+        if self.progress_path is not None and now - self.last_progress >= 1:
+            self.progress_path.touch()
+            self.last_progress = now
+
+    def close(self, graceful=True):
+        if self.runner is None:
+            return
+        try:
+            if graceful and self.api is not None:
+                with suppress(Exception):
+                    self.api.quit()
+        finally:
+            self.runner.kill()
+            self.runner = self.api = None
+
+    def within_budget(self):
+        pid = self.runner.pid
+        if pid is None:
+            return False
+        try:
+            process = psutil.Process(pid)
+            # Launchers such as xvfb-run may own the actual Ray-UI child.
+            rss = sum(
+                child.memory_info().rss for child in [process, *process.children(recursive=True)]
+            )
+            budget = min(512 * 1024**2, psutil.virtual_memory().available // (4 * self.workers))
+            return rss < budget
+        except (psutil.Error, OSError):
+            return False
+
+    def start_point(self, ray_path, hide):
+        if self.runner is not None and not self.within_budget():
+            self.close()
+        if self.runner is None:
+            self.runner = RayUIRunner(ray_path=ray_path, hide=hide)
+            self.api = RayUIAPI(self.runner)
+            self.runner.run()
+        return self.api
+
+
+_rayui_worker = None
+
+
+def _initialize_rayui_worker(workers, registry=None):
+    from . import runner
+
+    global _rayui_worker
+    runner._process_registry = registry
+    _rayui_worker = _RayUIWorker(workers, registry)
+    Finalize(None, _rayui_worker.close, exitpriority=10)
 
 
 def run_rml_func(parameters):
@@ -2415,81 +2525,68 @@ def run_rml_func(parameters):
         graxpy_x_resolution_nm,
         graxpy_z_resolution_nm,
     ), exports = parameters
-    runner = RayUIRunner(ray_path=ray_path, hide=hide)
-    api = RayUIAPI(runner)
+    worker = _rayui_worker or _RayUIWorker(1)
     pp = PostProcess()
     try:
-        runner.run()
-        api.load(rml_filename)
-        api.trace(analyze=analyze)
-        api.save(rml_filename)
-        graxpy_eff_df = None
-        downstream_elements: set[str] = set()
+        api = worker.start_point(ray_path, hide)
+        probe_streaming = (
+            remove_rawrays
+            and raypyng_analysis
+            and any(params[1] in _STREAMED_RAY_DATASETS for params in exports)
+        )
+        load = api._load_with_rawdata_probe if probe_streaming else api.load
+        if load(rml_filename) is False:
+            raise RuntimeError(f"Ray-UI load failed for {rml_filename}")
+        if api.trace(analyze=analyze) is False:
+            raise RuntimeError(f"Ray-UI trace failed for {rml_filename}")
+        if api.save(rml_filename) is False:
+            raise RuntimeError(f"Ray-UI save failed for {rml_filename}")
+        corrections = {}
         if graxpy_efficiency:
-            from .graxpy_efficiency import (
-                compute_grating_efficiency,
-                elements_after_first_grating,
-                read_grating_params,
-                write_efficiency_csv,
-                write_grating_snippet,
-            )
+            from .graxpy_efficiency import export_efficiencies
 
-            try:
-                grating_params_list = read_grating_params(rml_filename)
-                write_grating_snippet(
-                    rml_filename,
-                    grating_params_list,
-                    fourier_orders=graxpy_fourier_orders,
-                    x_resolution_nm=graxpy_x_resolution_nm,
-                    z_resolution_nm=graxpy_z_resolution_nm,
-                )
-                efficiencies = compute_grating_efficiency(
-                    rml_filename,
-                    fourier_orders=graxpy_fourier_orders,
-                    x_resolution_nm=graxpy_x_resolution_nm,
-                    z_resolution_nm=graxpy_z_resolution_nm,
-                )
-                write_efficiency_csv(rml_filename, efficiencies)
-                if efficiencies:
-                    combined = 1.0
-                    energy_ev = next(iter(efficiencies.values()))["energy_ev"]
-                    for r in efficiencies.values():
-                        combined *= r["efficiency_p"]
-                    graxpy_eff_df = pd.DataFrame(
-                        {"Energy[eV]": [energy_ev], "Efficiency": [combined]}
-                    )
-                    downstream_elements = elements_after_first_grating(rml_filename)
-            except Exception as e:
-                print(f"WARNING! graxpy efficiency failed for {rml_filename}: {e}")
-        for export_params in exports:
-            api.export(*export_params, timeout=60)
-        if raypyng_analysis:
+            corrections = export_efficiencies(
+                rml_filename,
+                fourier_orders=graxpy_fourier_orders,
+                x_resolution_nm=graxpy_x_resolution_nm,
+                z_resolution_nm=graxpy_z_resolution_nm,
+            )
+        stream = probe_streaming and api._has_rawdata
+        if not stream:
             for export_params in exports:
-                element_name = export_params[0]
-                eff = (
-                    graxpy_eff_df
-                    if graxpy_eff_df is not None and element_name in downstream_elements
-                    else efficiency
+                if api.export(*export_params, timeout=60) is False:
+                    raise RuntimeError(f"Ray-UI export failed for {rml_filename}")
+        for export_params in exports if raypyng_analysis else ():
+            element, dataset, _, _ = export_params
+            raw_array = None
+            if stream and dataset in _STREAMED_RAY_DATASETS:
+                payload_limit = min(
+                    64 * 1024**2, psutil.virtual_memory().available // (16 * worker.workers)
                 )
+                raw_array = api._read_raw_array(
+                    element, dataset, payload_limit, worker.report_progress
+                )
+            if stream and raw_array is None and api.export(*export_params, timeout=60) is False:
+                raise RuntimeError(f"Ray-UI export failed for {rml_filename}")
+            eff = corrections.get((element, dataset), efficiency)
+            options = dict(suffix=dataset, undulator_table=undulator_table, efficiency=eff)
+            if raw_array is None:
                 pp.postprocess_RawRays(
-                    *export_params,
-                    rml_filename,
-                    suffix=export_params[1],
-                    remove_rawrays=remove_rawrays,
-                    undulator_table=undulator_table,
-                    efficiency=eff,
+                    *export_params, rml_filename, remove_rawrays=remove_rawrays, **options
                 )
+            else:
+                pp._postprocess_ray_data(
+                    *export_params, rml_filename, raw_array=raw_array, **options
+                )
+                del raw_array
+        if raypyng_analysis:
             _validate_analyzed_exports(exports, rml_filename)
-    except Exception as e:
+    except BaseException as e:
+        worker.close(graceful=False)
         print(f"ERROR! Got exception while processing {rml_filename}: {e}", flush=True)
         raise
-    finally:
-        # Ensure resources are cleaned up properly
-        try:
-            api.quit()
-        except Exception:
-            pass
-        runner.kill()
+    if _rayui_worker is None or not worker.within_budget():
+        worker.close()
     et = time.time()
     simulation_duration = et - st
     return simulation_duration, rml_filename

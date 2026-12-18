@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -67,7 +67,9 @@ def test_runner_detects_windows_install_dir(monkeypatch: pytest.MonkeyPatch):
         r"C:\Users\tester\AppData\Local\Programs\RAY-UI\rayui.exe",
     }
 
-    normalize = lambda path: path.replace("/", "\\")
+    def normalize(path):
+        return path.replace("/", "\\")
+
     monkeypatch.setattr(runner_module.os.path, "isdir", lambda path: normalize(path) in existing_dirs)
     monkeypatch.setattr(runner_module.os.path, "isfile", lambda path: normalize(path) in existing_files)
     monkeypatch.setattr(runner_module.os, "access", lambda *_args: True)
@@ -381,3 +383,67 @@ def test_api_export_path_with_spaces_uses_space_free_alias(tmp_path: Path):
     sent = runner.writes[0].split('"')[5]
     assert not any(ch.isspace() for ch in sent)
     assert Path(sent).resolve() == export_dir.resolve()
+
+
+def test_raw_array_drains_oversized_payload_and_reads_next_response(monkeypatch):
+    import io
+
+    import numpy as np
+
+    monkeypatch.setattr(runner_module, "_PAYLOAD_CHUNK", 128)
+    expected = np.zeros(13, dtype=[(name, "<f8") for name in ("EN", "OX", "OY", "DX", "DY", "DZ")])
+    expected["EN"] = 500
+    buffer = io.BytesIO()
+    np.save(buffer, expected, allow_pickle=False)
+    payload = buffer.getvalue()
+    framing = ["rawdata", "rawdata success", str(len(payload))]
+    runner = FakeRunner(framing * 2, payload * 2)
+    api = RayUIAPI(runner)
+    updates = []
+
+    assert api._read_raw_array("Detector", "RawRaysBeam", 128, lambda: updates.append(1)) is None
+    assert len(updates) == (len(payload) + 127) // 128
+    actual = api._read_raw_array("Detector", "RawRaysBeam", 4096, lambda: None)
+    np.testing.assert_array_equal(actual, expected)
+
+
+@pytest.mark.parametrize("size", ["0", "-1", "invalid"])
+def test_rawdata_rejects_bad_frame_length(size):
+    api = RayUIAPI(FakeRunner(["rawdata", "rawdata success", size]))
+    with pytest.raises(RayPyError, match="invalid payload size"):
+        api._read_raw_array("Detector", "RawRaysOutgoing", 512, lambda: None)
+
+
+def test_rawdata_rejects_truncated_frame():
+    api = RayUIAPI(FakeRunner(["rawdata", "rawdata success", "5"], b"abc"))
+    with pytest.raises(TimeoutError, match="ended early"):
+        api._read_raw_array("Detector", "RawRaysOutgoing", 512, lambda: None)
+
+
+def test_rawdata_probe_can_fall_back_to_legacy_load():
+    runner = FakeRunner(
+        ["Unknown background command: help", "load", "load success", "load", "load success"]
+    )
+    api = RayUIAPI(runner)
+    assert api._load_with_rawdata_probe("one.rml")
+    assert api._has_rawdata is False
+    assert api._load_with_rawdata_probe("two.rml")
+    assert runner.writes == ["help rawdata", 'load "one.rml"', 'load "two.rml"']
+
+
+def test_stdout_backpressure_and_binary_data_with_concurrent_stderr(monkeypatch, capfd):
+    monkeypatch.setattr(runner_module, "_STDOUT_LIMIT", 8192)
+    python = Path(sys.executable)
+    runner = RayUIRunner(ray_path=str(python.parent), ray_binary=python.name, background=False)
+    runner._options = [
+        "-c",
+        "import sys; sys.stderr.write('diagnostic\\n'); "
+        "sys.stdout.buffer.write(b'rawdata success\\n' + bytes(range(256)) * 256)",
+    ]
+    try:
+        runner.run()
+        assert runner._readline_with_timeout(timeout=10) == "rawdata success"
+        assert runner._readexactly_with_timeout(65536, timeout=10) == bytes(range(256)) * 256
+    finally:
+        runner.kill()
+    assert "diagnostic" in capfd.readouterr().err

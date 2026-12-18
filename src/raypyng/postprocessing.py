@@ -1,4 +1,9 @@
+import csv
+import io
+import json
 import os
+import tempfile
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -255,6 +260,32 @@ class PostProcess:
                 prepended `_`, e.g., ``0_``. Defaults to None.
         """
 
+        return self._postprocess_ray_data(
+            exported_element,
+            exported_object,
+            dir_path,
+            sim_number,
+            rml_filename,
+            suffix=suffix,
+            remove_rawrays=remove_rawrays,
+            undulator_table=undulator_table,
+            efficiency=efficiency,
+        )
+
+    def _postprocess_ray_data(
+        self,
+        exported_element,
+        exported_object,
+        dir_path,
+        sim_number,
+        rml_filename,
+        *,
+        suffix=None,
+        remove_rawrays=False,
+        undulator_table=None,
+        efficiency=None,
+        raw_array=None,
+    ):
         if suffix is None:
             suffix = ""
         else:
@@ -272,150 +303,127 @@ class PostProcess:
         filename = os.path.join(
             dir_path, sim_number + exported_element + "-" + exported_object + ".csv"
         )
-        # RAY-UI exports carry a three-line preamble: a "sep=<TAB>" hint, the column
-        # names, and a units row ("#  #  #  mm  mm ... eV").  ``comment="#"`` drops
-        # the units row -- np.genfromtxt used to do this only as a side effect of its
-        # default comments='#'.  Without it pandas reads that row as strings, turns
-        # every column into object dtype, and the analysis below silently NaNs out.
-        try:
-            rays = pd.read_csv(filename, sep="\t", skiprows=1, comment="#", dtype=np.float64)
-        except ValueError:
-            # Degrade the way genfromtxt did: coerce per-column instead of failing.
-            rays = pd.read_csv(filename, sep="\t", skiprows=1, comment="#")
-            rays = rays.apply(pd.to_numeric, errors="coerce")
+        ray_fields = ("EN", "OX", "OY", "DX", "DY", "DZ")
+        required = {f"{exported_element}_{column}" for column in ray_fields}
+        if raw_array is None:
+            # Skip RAY-UI's separator hint and drop its commented units row.
+            analysis_columns = required | {f"{exported_element}_W"}
+            rays = pd.read_csv(
+                filename,
+                sep="\t",
+                skiprows=1,
+                comment="#",
+                dtype=np.float64,
+                usecols=lambda col: col in analysis_columns,
+            )
+        else:
+            filename = f"RAY-UI rawdata for {exported_element}/{exported_object}"
+            rays = pd.DataFrame(
+                {f"{exported_element}_{column}": raw_array[column] for column in ray_fields}
+            )
+        missing = required.difference(rays.columns)
+        if missing:
+            raise ValueError(f"{filename} is missing required ray columns: {sorted(missing)}")
+        for column in rays:
+            if not np.isfinite(rays[column].to_numpy()).all():
+                raise ValueError(f"{filename} contains missing or non-finite ray data in {column}")
         ray_properties = RayProperties(undulator_table=undulator_table)
         # account for the case that no rays survived
-        try:
-            ray_properties.df.loc[0, "PhotonEnergy"] = energy
-            if rays.shape[0] == 0:  # if no rays survived
-                # source photon flux
-                ray_properties.df.loc[0, "SourcePhotonFlux"] = source_photon_flux
-                pass
-            else:
-                ray_properties.df.loc[0, "SourcePhotonFlux"] = source_photon_flux
-                ray_properties.df.loc[0, "SourceBandwidth"] = bw_source
-                ray_properties.df.loc[0, "NumberRaysSurvived"] = self._extract_intensity(rays)
-                ray_properties.df.loc[0, "PercentageRaysSurvived"] = (
-                    self._calculate_percentage_rays(
-                        ray_properties.df.loc[0, "NumberRaysSurvived"],
-                        source_n_rays,
-                        efficiency=efficiency,
-                        photon_energy=energy,
-                    )
-                )
+        ray_properties.df.loc[0, "PhotonEnergy"] = energy
+        if rays.shape[0] == 0:  # if no rays survived
+            # source photon flux
+            ray_properties.df.loc[0, "SourcePhotonFlux"] = source_photon_flux
+            ray_properties.df.loc[0, "NumberRaysSurvived"] = 0.0
+            ray_properties.df.loc[0, "PercentageRaysSurvived"] = 0.0
+        else:
+            ray_properties.df.loc[0, "SourcePhotonFlux"] = source_photon_flux
+            ray_properties.df.loc[0, "SourceBandwidth"] = bw_source
+            ray_properties.df.loc[0, "NumberRaysSurvived"] = self._extract_intensity(rays)
+            ray_properties.df.loc[0, "PercentageRaysSurvived"] = self._calculate_percentage_rays(
+                ray_properties.df.loc[0, "NumberRaysSurvived"],
+                source_n_rays,
+                efficiency=efficiency,
+                photon_energy=energy,
+            )
 
-                bw = self._extract_fwhm(rays[f"{exported_element}_EN"])
-                ray_properties.df.loc[0, "Bandwidth"] = bw
-                ray_properties.df.loc[0, "HorizontalFocusFWHM"] = self._extract_fwhm(
-                    rays[f"{exported_element}_OX"]
-                )
-                ray_properties.df.loc[0, "VerticalFocusFWHM"] = self._extract_fwhm(
-                    rays[f"{exported_element}_OY"]
-                )
-                ray_properties.df.loc[0, "HorizontalDivergenceFWHM"] = (
-                    self._extract_divergence_fwhm(
-                        rays[f"{exported_element}_DX"], rays[f"{exported_element}_DZ"]
-                    )
-                )
-                ray_properties.df.loc[0, "VerticalDivergenceFWHM"] = self._extract_divergence_fwhm(
-                    rays[f"{exported_element}_DY"], rays[f"{exported_element}_DZ"]
-                )
-                ray_properties.df.loc[0, "HorizontalCenter"] = np.mean(
-                    rays[f"{exported_element}_OX"]
-                )
-                ray_properties.df.loc[0, "VerticalCenter"] = np.mean(rays[f"{exported_element}_OY"])
-                if undulator_table is None:
-                    photon_flux = (
-                        source_photon_flux
-                        / 100
-                        * ray_properties.df.loc[0, "PercentageRaysSurvived"]
-                    )
-                    ray_properties.df.loc[0, "PhotonFlux"] = photon_flux
-                    ray_properties.df.loc[0, "EnergyPerMilPerBw"] = self._energy_permil_perbw(
-                        bw, bw_source
-                    )
-                    ray_properties.df.loc[0, "FluxPerMilPerBwPerc"] = self._flux_permil_perbw(
-                        bw, bw_source, ray_properties.df.loc[0, "PercentageRaysSurvived"]
-                    )
-                    ray_properties.df.loc[0, "FluxPerMilPerBwAbs"] = self._flux_permil_perbw(
-                        bw, bw_source, ray_properties.df.loc[0, "PhotonFlux"]
-                    )
-                    ray_properties.df.loc[0, "AXUVCurrentAmp"] = (
-                        self.axuv_diode.convert_photons_to_amp(energy, photon_flux)
-                    )
-                    ray_properties.df.loc[0, "GaAsPCurrentAmp"] = (
-                        self.gaasp_diode.convert_photons_to_amp(energy, photon_flux)
-                    )
-                else:
-                    for ind in range(int(len(undulator_table.columns) / 2)):
-                        harmonic = 1 + ind * 2
-                        photon_flux = self._calculate_flux_undulator_table(
-                            energy,
-                            ray_properties.df.loc[0, "PercentageRaysSurvived"],
-                            undulator_table,
-                            harmonic,
-                        )
-                        ray_properties.df.loc[0, f"PhotonFlux{harmonic}"] = photon_flux
-                        if ind == 0:
-                            ray_properties.df.loc[0, "EnergyPerMilPerBw"] = (
-                                self._energy_permil_perbw(bw, bw_source)
-                            )
-                            ray_properties.df.loc[0, "FluxPerMilPerBwPerc"] = (
-                                self._flux_permil_perbw(
-                                    bw,
-                                    bw_source,
-                                    ray_properties.df.loc[0, "PercentageRaysSurvived"],
-                                )
-                            )
-                        ray_properties.df.loc[0, f"FluxPerMilPerBwAbs{harmonic}"] = (
-                            self._flux_permil_perbw(
-                                bw, bw_source, ray_properties.df.loc[0, f"PhotonFlux{harmonic}"]
-                            )
-                        )
-                        ray_properties.df.loc[0, f"AXUVCurrentAmp{harmonic}"] = (
-                            self.axuv_diode.convert_photons_to_amp(energy, photon_flux)
-                        )
-                        ray_properties.df.loc[0, f"GaAsPCurrentAmp{harmonic}"] = (
-                            self.gaasp_diode.convert_photons_to_amp(energy, photon_flux)
-                        )
-
-        except Exception as e:
-            # Behaviour is unchanged -- every field falls back to NaN and the .dat is
-            # still written -- but say so, otherwise a parsing regression here produces
-            # NaN-filled results while the run reports success.
-            print(f"WARNING! postprocessing failed for {filename}: {e}", flush=True)
-            ray_properties.df.loc[0, "SourcePhotonFlux"] = np.nan
-            ray_properties.df.loc[0, "NumberRaysSurvived"] = np.nan
-            ray_properties.df.loc[0, "PercentageRaysSurvived"] = np.nan
-            ray_properties.df.loc[0, "Bandwidth"] = np.nan
-            ray_properties.df.loc[0, "HorizontalFocusFWHM"] = np.nan
-            ray_properties.df.loc[0, "VerticalFocusFWHM"] = np.nan
-            ray_properties.df.loc[0, "HorizontalDivergenceFWHM"] = np.nan
-            ray_properties.df.loc[0, "VerticalDivergenceFWHM"] = np.nan
-            ray_properties.df.loc[0, "HorizontalCenter"] = np.nan
-            ray_properties.df.loc[0, "VerticalCenter"] = np.nan
+            bw = self._extract_fwhm(rays[f"{exported_element}_EN"])
+            ray_properties.df.loc[0, "Bandwidth"] = bw
+            ray_properties.df.loc[0, "HorizontalFocusFWHM"] = self._extract_fwhm(
+                rays[f"{exported_element}_OX"]
+            )
+            ray_properties.df.loc[0, "VerticalFocusFWHM"] = self._extract_fwhm(
+                rays[f"{exported_element}_OY"]
+            )
+            ray_properties.df.loc[0, "HorizontalDivergenceFWHM"] = self._extract_divergence_fwhm(
+                rays[f"{exported_element}_DX"], rays[f"{exported_element}_DZ"]
+            )
+            ray_properties.df.loc[0, "VerticalDivergenceFWHM"] = self._extract_divergence_fwhm(
+                rays[f"{exported_element}_DY"], rays[f"{exported_element}_DZ"]
+            )
+            ray_properties.df.loc[0, "HorizontalCenter"] = np.mean(rays[f"{exported_element}_OX"])
+            ray_properties.df.loc[0, "VerticalCenter"] = np.mean(rays[f"{exported_element}_OY"])
             if undulator_table is None:
-                ray_properties.df.loc[0, "PhotonFlux"] = np.nan
-                ray_properties.df.loc[0, "EnergyPerMilPerBw"] = np.nan
-                ray_properties.df.loc[0, "FluxPerMilPerBwPerc"] = np.nan
-                ray_properties.df.loc[0, "FluxPerMilPerBwAbs"] = np.nan
-                ray_properties.df.loc[0, "AXUVCurrentAmp"] = np.nan
-                ray_properties.df.loc[0, "GaAsPCurrentAmp"] = np.nan
+                photon_flux = (
+                    source_photon_flux / 100 * ray_properties.df.loc[0, "PercentageRaysSurvived"]
+                )
+                ray_properties.df.loc[0, "PhotonFlux"] = photon_flux
+                ray_properties.df.loc[0, "EnergyPerMilPerBw"] = self._energy_permil_perbw(
+                    bw, bw_source
+                )
+                ray_properties.df.loc[0, "FluxPerMilPerBwPerc"] = self._flux_permil_perbw(
+                    bw, bw_source, ray_properties.df.loc[0, "PercentageRaysSurvived"]
+                )
+                ray_properties.df.loc[0, "FluxPerMilPerBwAbs"] = self._flux_permil_perbw(
+                    bw, bw_source, ray_properties.df.loc[0, "PhotonFlux"]
+                )
+                ray_properties.df.loc[0, "AXUVCurrentAmp"] = self.axuv_diode.convert_photons_to_amp(
+                    energy, photon_flux
+                )
+                ray_properties.df.loc[0, "GaAsPCurrentAmp"] = (
+                    self.gaasp_diode.convert_photons_to_amp(energy, photon_flux)
+                )
             else:
                 for ind in range(int(len(undulator_table.columns) / 2)):
                     harmonic = 1 + ind * 2
-                    ray_properties.df.loc[0, f"PhotonFlux{harmonic}"] = np.nan
+                    photon_flux = self._calculate_flux_undulator_table(
+                        energy,
+                        ray_properties.df.loc[0, "PercentageRaysSurvived"],
+                        undulator_table,
+                        harmonic,
+                    )
+                    ray_properties.df.loc[0, f"PhotonFlux{harmonic}"] = photon_flux
                     if ind == 0:
-                        ray_properties.df.loc[0, "EnergyPerMilPerBw"] = np.nan
-                        ray_properties.df.loc[0, "FluxPerMilPerBwPerc"] = np.nan
-                    ray_properties.df.loc[0, f"FluxPerMilPerBwAbs{harmonic}"] = np.nan
-                    ray_properties.df.loc[0, f"AXUVCurrentAmp{harmonic}"] = np.nan
-                    ray_properties.df.loc[0, f"GaAsPCurrentAmp{harmonic}"] = np.nan
+                        ray_properties.df.loc[0, "EnergyPerMilPerBw"] = self._energy_permil_perbw(
+                            bw, bw_source
+                        )
+                        ray_properties.df.loc[0, "FluxPerMilPerBwPerc"] = self._flux_permil_perbw(
+                            bw,
+                            bw_source,
+                            ray_properties.df.loc[0, "PercentageRaysSurvived"],
+                        )
+                    ray_properties.df.loc[0, f"FluxPerMilPerBwAbs{harmonic}"] = (
+                        self._flux_permil_perbw(
+                            bw, bw_source, ray_properties.df.loc[0, f"PhotonFlux{harmonic}"]
+                        )
+                    )
+                    ray_properties.df.loc[0, f"AXUVCurrentAmp{harmonic}"] = (
+                        self.axuv_diode.convert_photons_to_amp(energy, photon_flux)
+                    )
+                    ray_properties.df.loc[0, f"GaAsPCurrentAmp{harmonic}"] = (
+                        self.gaasp_diode.convert_photons_to_amp(energy, photon_flux)
+                    )
+
         new_filename = os.path.join(
             dir_path, sim_number + exported_element + "_analyzed_rays" + suffix + ".dat"
         )
-        ray_properties.save(new_filename)
-        if remove_rawrays:
+        with tempfile.NamedTemporaryFile(dir=dir_path, delete=False) as staged:
+            staged_path = Path(staged.name)
+        try:
+            ray_properties.save(staged_path)
+            os.replace(staged_path, new_filename)
+        finally:
+            staged_path.unlink(missing_ok=True)
+        if raw_array is None and remove_rawrays:
             remove_file(filename)
         return
 
@@ -491,18 +499,22 @@ class PostProcess:
         dir_path: str = None,
         repeat: int = 1,
         export_pairs: list = None,
+        *,
+        repeat_state=None,
     ):
         """Reads all the results of the postprocessing process and summarize
         them in a single file for each exported object.
 
         This functions reads all the temporary files created by :code:`self.postprocess_RawRays()`
         saves one file for each exported element in dir_path, and deletes the temporary files.
-        If more than one round of simulations was done, the values are averaged.
+        Numeric values are averaged over the rounds present for each simulation and export.
+        Each output row retains its simulation number and the number of contributing repeats.
 
         Args:
             dir_path (str, optional): The path to the folder to cleanup. Defaults to None.
             repeat (int, optional): number of rounds of simulations. Defaults to 1.
             export_pairs (list, optional): list of (object_name, export_type) tuples.
+            repeat_state: Running totals and completed round count for a matching sweep.
         """
         export_pairs = [] if export_pairs is None else export_pairs
         unique_export_pairs = []
@@ -513,81 +525,102 @@ class PostProcess:
             seen.add(export_pair)
             unique_export_pairs.append(export_pair)
 
-        expected_simulations = len(
-            {
-                self._extract_sim_index(path)
-                for path in self._list_files(
-                    os.path.join(dir_path, "round_0"),
-                    contain_str=".rml",
-                )
-                if self._extract_sim_index(path) is not None
-            }
-        )
-        # Issue J: scan each round directory once upfront instead of P×R times
-        round_entries: dict[int, dict[str, str]] = {}
-        for rnd in range(repeat):
-            dir_path_round = os.path.join(dir_path, "round_" + str(rnd))
+        previous_rounds = repeat_state["rounds"] if repeat_state is not None else 0
+        round_entries = {}
+        for rnd in range(previous_rounds, repeat):
+            folder = os.path.join(dir_path, f"round_{rnd}")
             try:
-                round_entries[rnd] = {e.name: e.path for e in os.scandir(dir_path_round)}
+                with os.scandir(folder) as listing:
+                    round_entries[rnd] = {entry.name: entry.path for entry in listing}
             except FileNotFoundError:
                 round_entries[rnd] = {}
 
+        looper_path = os.path.join(dir_path, "looper.csv")
+        if os.path.isfile(looper_path):
+            expected_ids = set(pd.read_csv(looper_path, usecols=["Simulation Number"]).iloc[:, 0])
+        else:
+            expected_ids = {
+                self._extract_sim_index(name)
+                for entries in round_entries.values()
+                for name in entries
+                if name.endswith(".rml")
+            }
+
+        consumed_files = []
         missing_pairs = []
+        totals = {}
         for object_name, export_type in unique_export_pairs:
             analyzed_rays = None
+            contributions = Counter()
             suffix = object_name + "_analyzed_rays_" + export_type + self.format_saved_files
-            for round in range(repeat):
-                entries = round_entries[round]
-                files = natsorted(
-                    [path for name, path in entries.items() if suffix in name],
-                    alg=ns.IGNORECASE,
+            key = json.dumps([object_name, export_type])
+            if previous_rounds:
+                analyzed_rays = pd.read_csv(
+                    io.StringIO(repeat_state["totals"][key]),
+                    index_col="Simulation Number",
+                    float_precision="round_trip",
                 )
-                # Issue I: collect frames per round, then concat once (avoids O(N²) copies)
-                round_frames = []
-                for f in files:
-                    sim_index = self._extract_sim_index(f)
-                    if sim_index is None or sim_index >= expected_simulations:
+                contributions.update(dict.fromkeys(analyzed_rays.index, previous_rounds))
+            for entries in round_entries.values():
+                # Parse each shared schema once, preserving pandas' CSV and NA semantics.
+                records_by_header = {}
+                for sim_index in expected_ids:
+                    f = entries.get(f"{sim_index}_{suffix}")
+                    if f is None:
                         continue
-                    tmp = pd.read_csv(f)
-                    tmp["_sim_index"] = sim_index
-                    tmp.set_index("_sim_index", inplace=True)
-                    round_frames.append(tmp)
-                    os.remove(f)
+                    with open(f, newline="", encoding="utf-8-sig") as source:
+                        reader = csv.reader(source)
+                        header = tuple(next(reader, []))
+                        rows = [row for row in reader if row]
+                    if len(rows) != 1 or not header or len(rows[0]) != len(header):
+                        raise ValueError(f"Expected one analyzed row matching the header in {f}")
+                    records_by_header.setdefault(header, []).append([sim_index, *rows[0]])
+                    contributions[sim_index] += 1
+                    consumed_files.append(Path(f))
 
-                if not round_frames:
+                if not records_by_header:
                     continue
+                frames = []
+                for header, records in records_by_header.items():
+                    buffer = io.StringIO()
+                    writer = csv.writer(buffer)
+                    writer.writerow(["_sim_index", *header])
+                    writer.writerows(records)
+                    buffer.seek(0)
+                    frames.append(pd.read_csv(buffer, index_col="_sim_index"))
+                round_df = pd.concat(frames)
 
-                round_df = pd.concat(round_frames, axis=0)
-
-                if round == 0:
+                if analyzed_rays is None:
                     analyzed_rays = round_df
-                else:
-                    if analyzed_rays is None:
-                        analyzed_rays = round_df
-                    else:
-                        common_idx = analyzed_rays.index.intersection(round_df.index)
-                        new_idx = round_df.index.difference(analyzed_rays.index)
-                        numeric_cols = analyzed_rays.select_dtypes(include="number").columns
-                        if len(common_idx):
-                            analyzed_rays.loc[common_idx, numeric_cols] += round_df.loc[
-                                common_idx, numeric_cols
-                            ].to_numpy()
-                        if len(new_idx):
-                            analyzed_rays = pd.concat(
-                                [analyzed_rays, round_df.loc[new_idx]], axis=0
-                            )
+                    continue
+                common_idx = analyzed_rays.index.intersection(round_df.index)
+                new_idx = round_df.index.difference(analyzed_rays.index)
+                numeric_cols = analyzed_rays.select_dtypes(include="number").columns
+                if len(common_idx):
+                    analyzed_rays.loc[common_idx, numeric_cols] += round_df.loc[
+                        common_idx, numeric_cols
+                    ]
+                if len(new_idx):
+                    analyzed_rays = pd.concat([analyzed_rays, round_df.loc[new_idx]])
 
             if analyzed_rays is None:
                 missing_pairs.append((object_name, export_type))
                 continue
 
-            # Issue H: divide numeric columns by repeat — vectorised, no row-wise apply
+            analyzed_rays.index.name = "Simulation Number"
+            if repeat_state is not None:
+                if set(contributions) != expected_ids or any(
+                    n != repeat for n in contributions.values()
+                ):
+                    raise ValueError(f"Incomplete analyzed rounds for {object_name}/{export_type}")
+                totals[key] = analyzed_rays.sort_index().to_csv()
+            counts = pd.Series(contributions)
             numeric_cols = analyzed_rays.select_dtypes(include="number").columns
-            analyzed_rays[numeric_cols] /= repeat
-
-            analyzed_rays = analyzed_rays.sort_index().reset_index(drop=True)
+            analyzed_rays[numeric_cols] = analyzed_rays[numeric_cols].div(counts, axis="index")
+            analyzed_rays["Contributing repeats"] = counts
+            analyzed_rays.index.name = "Simulation Number"
             fn = os.path.join(dir_path, object_name + "_" + export_type + ".csv")
-            analyzed_rays.to_csv(f"{fn}")
+            analyzed_rays.sort_index().to_csv(fn)
 
         if missing_pairs:
             missing_text = "\n".join(f"- {obj}_{exp}" for obj, exp in missing_pairs)
@@ -595,6 +628,36 @@ class PostProcess:
                 "Missing analyzed ray export file(s) for configured sim.exports:\n"
                 f"{missing_text}"
             )
+
+        if repeat_state is not None:
+            state = {"signature": repeat_state["signature"], "rounds": repeat, "totals": totals}
+            target = Path(dir_path) / "raypyng_repeat_metadata.json"
+            staged = tempfile.NamedTemporaryFile(
+                dir=dir_path, mode="w", encoding="utf-8", delete=False
+            )
+            staged_path = Path(staged.name)
+            try:
+                with staged:
+                    json.dump(state, staged, separators=(",", ":"))
+                os.replace(staged_path, target)
+            finally:
+                staged_path.unlink(missing_ok=True)
+            repeat_state.update(state)
+            # If a previous run stopped after committing metadata, its temporary
+            # summaries already contributed to the totals and can now be removed.
+            suffixes = {
+                f"{element}_analyzed_rays_{dataset}{self.format_saved_files}"
+                for element, dataset in unique_export_pairs
+            }
+            for rnd in range(previous_rounds):
+                folder = Path(dir_path) / f"round_{rnd}"
+                for path in folder.glob("*_analyzed_rays_*.dat"):
+                    prefix, _, suffix = path.name.partition("_")
+                    if suffix in suffixes and prefix.isdecimal() and int(prefix) in expected_ids:
+                        consumed_files.append(path)
+
+        for path in consumed_files:
+            path.unlink(missing_ok=True)
 
 
 class PostProcessAnalyzed:

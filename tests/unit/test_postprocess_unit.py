@@ -41,8 +41,6 @@ def test_postprocess_raw_rays_incoming_creates_analyzed_file(tmp_path):
     analyzed = tmp_path / "0_Dipole_analyzed_rays_RawRaysIncoming.dat"
     assert analyzed.is_file()
 
-    # Existence alone is not enough: postprocess_RawRays falls back to writing NaN
-    # for every field when the analysis raises, so assert the values are real.
     res = pd.read_csv(analyzed)
     assert res.loc[0, "NumberRaysSurvived"] == 1
     assert not np.isnan(res.loc[0, "PhotonEnergy"])
@@ -252,3 +250,84 @@ def test_extract_fwhm_uniform(pp):
     samples = rng.uniform(0.0, L, size=100_000)
     fwhm = pp._extract_fwhm(samples)
     assert abs(fwhm - L) / L < 0.05
+
+
+def test_malformed_export_preserves_raw_file_and_fails(tmp_path, pp):
+    raw = tmp_path / "0_Dipole-RawRaysOutgoing.csv"
+    raw.write_text("sep=\t\nwrong_column\n1\n")
+    with pytest.raises(ValueError, match="required ray columns"):
+        pp.postprocess_RawRays(
+            "Dipole",
+            "RawRaysOutgoing",
+            str(tmp_path),
+            "0_",
+            str(_RML),
+            suffix="RawRaysOutgoing",
+            remove_rawrays=True,
+        )
+    assert raw.is_file()
+    assert not list(tmp_path.glob("*.dat"))
+
+
+def test_empty_valid_export_completes(tmp_path, pp):
+    raw = tmp_path / "0_Dipole-RawRaysOutgoing.csv"
+    raw.write_text("sep=\t\nDipole_EN\tDipole_OX\tDipole_OY\tDipole_DX\tDipole_DY\tDipole_DZ\n")
+    pp.postprocess_RawRays(
+        "Dipole",
+        "RawRaysOutgoing",
+        str(tmp_path),
+        "0_",
+        str(_RML),
+        suffix="RawRaysOutgoing",
+        remove_rawrays=True,
+    )
+    result = pd.read_csv(next(tmp_path.glob("*.dat")))
+    assert result.loc[0, "NumberRaysSurvived"] == 0
+    assert pd.isna(result.loc[0, "Bandwidth"])
+    assert not raw.exists()
+
+
+def test_truncated_ray_row_fails_without_removing_raw_export(tmp_path, pp):
+    raw = tmp_path / "0_Dipole-RawRaysOutgoing.csv"
+    raw.write_text(
+        "sep=\t\nDipole_EN\tDipole_OX\tDipole_OY\tDipole_DX\tDipole_DY\tDipole_DZ\n"
+        "500\t0\t0\t0\t0\n"
+    )
+    with pytest.raises(ValueError, match="missing or non-finite"):
+        pp.postprocess_RawRays(
+            "Dipole",
+            "RawRaysOutgoing",
+            str(tmp_path),
+            "0_",
+            str(_RML),
+            suffix="RawRaysOutgoing",
+            remove_rawrays=True,
+        )
+    assert raw.exists()
+    assert not list(tmp_path.glob("*.dat"))
+
+
+def test_analysis_write_failure_preserves_raw_and_publishes_no_partial_file(
+    tmp_path, pp, monkeypatch
+):
+    from raypyng.postprocessing import RayProperties
+
+    raw = tmp_path / "0_Dipole-RawRaysOutgoing.csv"
+    raw.write_text("sep=\t\nDipole_EN\tDipole_OX\tDipole_OY\tDipole_DX\tDipole_DY\tDipole_DZ\n")
+
+    def fail_write(self, filename):
+        Path(filename).write_text("partial")
+        raise OSError("disk full")
+
+    monkeypatch.setattr(RayProperties, "save", fail_write)
+    with pytest.raises(OSError, match="disk full"):
+        pp.postprocess_RawRays(
+            "Dipole",
+            "RawRaysOutgoing",
+            str(tmp_path),
+            "0_",
+            str(_RML),
+            suffix="RawRaysOutgoing",
+            remove_rawrays=True,
+        )
+    assert list(tmp_path.iterdir()) == [raw]
