@@ -16,7 +16,7 @@ from raypyng import Simulate
 from raypyng.postprocessing import PostProcess, RayProperties
 
 
-def sweep(root, points, ray_path):
+def sweep(root, points, ray_path, keep_raw=False):
     beamline = Path(__file__).parent / "rml" / "dipole_beamline.rml"
     sim = Simulate(str(beamline.resolve()), ray_path=ray_path, hide=sys.platform != "darwin")
     sim.path = str(root)
@@ -28,7 +28,7 @@ def sweep(root, points, ray_path):
     sim.analyze = False
     sim.raypyng_analysis = True
     started = perf_counter()
-    sim.run(multiprocessing=2, force=True, remove_rawrays=True)
+    sim.run(multiprocessing=2, force=True, remove_rawrays=not keep_raw)
     elapsed = perf_counter() - started
     recap = pd.read_csv(next(root.rglob("DetectorAtFocus_RawRaysOutgoing.csv")))
     assert list(recap["Dipole.numberRays"]) == counts
@@ -80,6 +80,7 @@ if __name__ == "__main__":
         action="store_true",
         help="Scheduler control on the updated library: drain each batch before submitting more",
     )
+    parser.add_argument("--keep-raw", action="store_true", help="Benchmark the CSV export path")
     parser.add_argument("--points", type=int)
     parser.add_argument("--trials", type=int, default=3)
     parser.add_argument("--ray-path", default=os.environ.get("RAYUI_DIR"))
@@ -92,8 +93,8 @@ if __name__ == "__main__":
             parser.error("--fixed-batches applies to sweep mode")
         wait_batch = Simulate._wait_for_simulation_batch
 
-        def drain_batch(self, durations, batch, executor, pbar, more_points=()):
-            return wait_batch(self, durations, batch, executor, pbar)
+        def drain_batch(self, durations, batch, executor, pbar, more_points=(), progress_directory=None):
+            return wait_batch(self, durations, batch, executor, pbar, progress_directory=progress_directory)
 
         Simulate._wait_for_simulation_batch = drain_batch
 
@@ -102,7 +103,7 @@ if __name__ == "__main__":
         with TemporaryDirectory() as work:
             root = Path(work)
             seconds = (
-                sweep(root, points, args.ray_path)
+                sweep(root, points, args.ray_path, args.keep_raw)
                 if args.mode == "sweep"
                 else cleanup(root, points)
             )

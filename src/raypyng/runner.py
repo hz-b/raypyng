@@ -4,6 +4,7 @@
 import atexit
 import ctypes
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -15,6 +16,7 @@ import threading
 import time
 from pathlib import Path
 
+import numpy as np
 import psutil
 
 from . import config
@@ -26,6 +28,9 @@ from .errors import RayPyError, RayPyRunnerError, TimeoutError
 ###############################################################################
 # Set only in a pool worker; each pool has a private temporary directory.
 _process_registry = None
+_STDOUT_LIMIT = 1024**2
+_PAYLOAD_CHUNK = 256 * 1024
+_RAWDATA_TIMEOUT = 60.0
 
 
 class RayUIRunner:
@@ -125,10 +130,13 @@ class RayUIRunner:
                 raise RayPyRunnerError("Ray executable {0} is not found".format(self._full_path))
             cmd = [*self._hide, self._full_path, *self._options]
             env = dict(os.environ)  # TODO:: rethink a bit about this line
+            if self._platform == "Darwin":
+                plugins = Path(self._full_path).parent.parent / "PlugIns"
+                if plugins.is_dir():
+                    env.setdefault("QT_PLUGIN_PATH", str(plugins))
             popen_kwargs = dict(
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
                 env=env,
             )
             if self._platform == "Windows":
@@ -277,6 +285,9 @@ class RayUIRunner:
         return self._read_stdout_bytes(size, timeout=timeout)
 
     def _close_pipes(self):
+        with self._stdout_condition:
+            self._stdout_eof = True
+            self._stdout_condition.notify_all()
         for stream_name in ("stdin", "stdout", "stderr"):
             stream = getattr(self._process, stream_name, None)
             if stream is not None:
@@ -303,6 +314,11 @@ class RayUIRunner:
                 if not chunk:
                     break
                 with self._stdout_condition:
+                    self._stdout_condition.wait_for(
+                        lambda: self._stdout_eof or len(self._stdout_buffer) < _STDOUT_LIMIT
+                    )
+                    if self._stdout_eof:
+                        break
                     self._stdout_buffer.extend(chunk)
                     self._stdout_condition.notify_all()
         finally:
@@ -323,10 +339,13 @@ class RayUIRunner:
                 if newline_idx != -1:
                     raw_line = bytes(self._stdout_buffer[:newline_idx])
                     del self._stdout_buffer[: newline_idx + 1]
+                    self._stdout_condition.notify_all()
                     line = raw_line.decode("utf8", errors="replace").rstrip("\r")
                     if self._verbose:
                         print(line)
                     return line
+                if len(self._stdout_buffer) >= _STDOUT_LIMIT:
+                    raise RayPyError("RAY-UI stdout line exceeds the buffer limit")
                 if self._stdout_eof:
                     if self._stdout_buffer:
                         raw_line = bytes(self._stdout_buffer)
@@ -343,18 +362,22 @@ class RayUIRunner:
 
     def _read_stdout_bytes(self, size: int, timeout=None):
         deadline = None if timeout is None else time.monotonic() + timeout
+        data = bytearray()
         with self._stdout_condition:
-            while True:
-                if len(self._stdout_buffer) >= size:
-                    data = bytes(self._stdout_buffer[:size])
-                    del self._stdout_buffer[:size]
-                    return data
+            while len(data) < size:
+                count = min(size - len(data), len(self._stdout_buffer))
+                if count:
+                    data.extend(self._stdout_buffer[:count])
+                    del self._stdout_buffer[:count]
+                    self._stdout_condition.notify_all()
+                    continue
                 if self._stdout_eof:
                     return None
                 wait_time = None if deadline is None else deadline - time.monotonic()
                 if wait_time is not None and wait_time <= 0:
                     return None
                 self._stdout_condition.wait(timeout=wait_time)
+        return bytes(data)
 
     def _resolve_executable_path(self, ray_path: str, ray_binary: str) -> str:
         for candidate in self._candidate_binaries(ray_binary):
@@ -432,6 +455,7 @@ class RayUIAPI:
         self._read_wait_delay = 0.01
         self._quit_timeout = 300  # default timeout for commands like quit
         self._simulation_done = False
+        self._has_rawdata = None
         # Replies to commands we stopped waiting for.  RAY-UI may still emit them
         # later, and _wait_for_cmd_io would otherwise mistake such a reply for the
         # answer to the *next* command of the same name.  Maps cmd -> pending count.
@@ -462,6 +486,20 @@ class RayUIAPI:
         if _process_registry is not None:
             self._runner._record_process_tree()
         return result
+
+    def _load_with_rawdata_probe(self, rml_path):
+        """Use the next load reply to delimit the optional help response."""
+        if self._has_rawdata is not None:
+            return self.load(rml_path)
+
+        def inspect_help(line):
+            if line.startswith('rawdata "<element>"'):
+                self._has_rawdata = True
+
+        self._runner._write("help rawdata")
+        loaded = self.load(rml_path, timeout=_RAWDATA_TIMEOUT, cbNewLine=inspect_help)
+        self._has_rawdata = bool(self._has_rawdata)
+        return loaded
 
     def save(self, rml_path, **kwargs):
         """Save an rml file
@@ -494,7 +532,9 @@ class RayUIAPI:
             self._runner._process.stdin.write(rml_bytes)
             if self._runner._auto_flush:
                 self._runner._process.stdin.flush()
-        response = self._wait_for_cmd_io("loadstream", cbdataread=kwargs.get("cbNewLine"))
+        response = self._wait_for_cmd_io(
+            "loadstream", timeout=kwargs.get("timeout"), cbdataread=kwargs.get("cbNewLine")
+        )
         return response["status"] == "success"
 
     def beamline_elements(self, **kwargs):
@@ -532,11 +572,47 @@ class RayUIAPI:
 
     def rawdata(self, element, dataset, **kwargs):
         payload = f"{self._quote_arg(element)} {self._quote_arg(dataset)}"
-        payload_size = self._read_rawdata_size_line(payload)
-        payload_bytes = self._runner._readexactly_with_timeout(payload_size, timeout=None)
+        timeout = kwargs.get("timeout", _RAWDATA_TIMEOUT)
+        payload_size = self._read_rawdata_size_line(payload, timeout=timeout)
+        payload_bytes = self._runner._readexactly_with_timeout(payload_size, timeout=timeout)
         if payload_bytes is None or len(payload_bytes) != payload_size:
             raise TimeoutError("timeout while waiting rawdata payload")
         return payload_bytes
+
+    def _read_raw_array(self, element, dataset, payload_limit, on_progress):
+        # The dataset is a protocol token. Quoting it is unnecessary.
+        size = self._read_rawdata_size_line(
+            f"{self._quote_arg(element)} {dataset}", timeout=_RAWDATA_TIMEOUT
+        )
+        payload = bytearray(size) if size <= payload_limit else None
+        for offset in range(0, size, _PAYLOAD_CHUNK):
+            count = min(_PAYLOAD_CHUNK, size - offset)
+            chunk = self._runner._readexactly_with_timeout(count, timeout=_RAWDATA_TIMEOUT)
+            if chunk is None or len(chunk) != count:
+                raise TimeoutError("RAY-UI rawdata payload stalled or ended early")
+            if payload is not None:
+                payload[offset : offset + count] = chunk
+            on_progress()
+        if payload is None:
+            return None
+
+        # Parse only the header before viewing the body. Validate the advertised
+        # shape against the received bytes before constructing the array.
+        header = io.BytesIO(payload[: 10 * 1024 + 128])
+        if np.lib.format.read_magic(header) != (1, 0):
+            raise RayPyError("Unexpected RAY-UI rawdata NumPy format version")
+        shape, _, dtype = np.lib.format.read_array_header_1_0(header)
+        required = ("EN", "OX", "OY", "DX", "DY", "DZ")
+        if (
+            len(shape) != 1
+            or shape[0] < 0
+            or not dtype.names
+            or dtype.hasobject
+            or any(name not in dtype.names or dtype[name] != np.dtype("<f8") for name in required)
+            or shape[0] * dtype.itemsize != size - header.tell()
+        ):
+            raise RayPyError("Invalid RAY-UI rawdata array layout")
+        return np.frombuffer(payload, dtype=dtype, count=shape[0], offset=header.tell())
 
     def getconfig(self, key, **kwargs):
         data = self._read_single_reply_line("getconfig", self._quote_arg(key))
@@ -726,30 +802,30 @@ class RayUIAPI:
         self._runner._write(cmdstr)
         return self._wait_for_single_reply_line(cmd, timeout=timeout)
 
-    def _read_rawdata_size_line(self, payload, timeout=None):
+    def _read_rawdata_size_line(self, payload, timeout):
         self._runner._write(f"rawdata {payload}")
-        timecnt = 0.0
-        cmd_seen = False
-        while True:
-            poll_timeout = self._read_wait_delay if timeout is not None else None
-            line = self._runner._readline_with_timeout(timeout=poll_timeout)
+        deadline = None if timeout is None else time.monotonic() + timeout
+
+        def read_line():
+            remaining = None if deadline is None else deadline - time.monotonic()
+            if remaining is not None and remaining <= 0:
+                raise TimeoutError("RAY-UI rawdata reply timed out")
+            line = self._runner._readline_with_timeout(timeout=remaining)
             if line is None:
-                if timeout is None:
-                    continue
-                timecnt += self._read_wait_delay
-                if timecnt > timeout:
-                    raise TimeoutError("timeout while waiting ray command io")
-                continue
-            if not cmd_seen:
-                if line == "rawdata":
-                    cmd_seen = True
-                continue
+                raise TimeoutError("RAY-UI rawdata reply stalled or ended early")
+            return line
+
+        while read_line() != "rawdata":
+            pass
+        while True:
+            line = read_line()
             if line == "rawdata success":
-                size_line = self._runner._readline_with_timeout(timeout=poll_timeout)
-                if size_line is None:
-                    raise TimeoutError("timeout while waiting rawdata payload size")
+                size_line = read_line()
                 try:
-                    return int(size_line)
+                    size = int(size_line)
+                    if size <= 0:
+                        raise ValueError
+                    return size
                 except ValueError as exc:
                     raise RayPyError(f"rawdata reported invalid payload size: {size_line}") from exc
             if line.startswith("rawdata failed"):

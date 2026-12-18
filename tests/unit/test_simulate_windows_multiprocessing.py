@@ -234,7 +234,7 @@ def test_wait_for_simulation_batch_updates_progress_when_late_artifact_appears(
         lambda pending, timeout, return_when: (set(), set(pending)),
     )
     monkeypatch.setattr(sim, "_is_simulation_missing", lambda *_args: True)
-    artifact_states = iter([True, False])
+    artifact_states = iter([False, False, True, False])
     monkeypatch.setattr(sim, "_sim_output_is_fresh", lambda *_args: next(artifact_states, False))
 
     params = ("dummy.rml", False, False, False, None, False, None, None, False, 15, 0.1, 0.1)
@@ -413,18 +413,6 @@ def test_final_check_reports_one_retry_failure_message(sim, monkeypatch, capsys)
     assert "Simulation completed successfully." not in capsys.readouterr().out
 
 
-def test_validate_analyzed_exports_reports_raw_and_expected_paths(tmp_path):
-    exports = [["ExitSlit", "RawRaysIncoming", str(tmp_path), "0_"]]
-
-    with pytest.raises(FileNotFoundError) as exc_info:
-        simulate_module._validate_analyzed_exports(exports, "simulation.rml")
-
-    message = str(exc_info.value)
-    assert "simulation.rml" in message
-    assert "0_ExitSlit_analyzed_rays_RawRaysIncoming.dat" in message
-    assert "0_ExitSlit-RawRaysIncoming.csv" in message
-
-
 def test_cleanup_uses_pool_registry_and_checks_pid_reuse(sim, tmp_path, monkeypatch):
     terminated = []
 
@@ -493,7 +481,7 @@ def test_stalled_pool_is_retired_before_more_work_is_submitted(sim, monkeypatch)
     monkeypatch.setattr(sim, "_round_points", lambda *args: iter([0, 1]))
     monkeypatch.setattr(sim, "_final_check_on_simulations_and_shutdown", lambda bar: (False, bar))
 
-    def submit(durations, batch, executor, pbar, more_points):
+    def submit(durations, batch, executor, pbar, more_points, progress_directory):
         events.append(("submit", executor, batch))
         sim._executor_has_unfinished_futures = executor == 0
 

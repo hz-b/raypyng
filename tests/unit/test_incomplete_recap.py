@@ -59,3 +59,65 @@ def test_cleanup_handles_quoted_text_missing_metrics_and_reordered_columns(tmp_p
     assert result["description"].to_dict() == {3: "detector, A", 5: "detector, A"}
     assert result["metric"].to_dict() == {3: 3.5, 5: 5.5}
     assert result["unknown"].isna().all()
+
+
+def test_repeat_metadata_reuses_totals_and_ignores_already_counted_files(tmp_path):
+    import json
+
+    pair = ("Detector", "RawRaysOutgoing")
+    filename = "0_Detector_analyzed_rays_RawRaysOutgoing.dat"
+    pd.DataFrame({"Simulation Number": [0]}).to_csv(tmp_path / "looper.csv", index=False)
+
+    def write_summary(round_number, value):
+        folder = tmp_path / f"round_{round_number}"
+        folder.mkdir(exist_ok=True)
+        pd.DataFrame({"metric": [value], "other": [float("nan")]}).to_csv(
+            folder / filename, index=False
+        )
+
+    write_summary(0, 5)
+    write_summary(1, 15)
+    state = {"signature": "test", "rounds": 0, "totals": {}}
+    processor = PostProcess()
+    processor.cleanup(tmp_path, 2, [pair], repeat_state=state)
+    metadata = tmp_path / "raypyng_repeat_metadata.json"
+    assert state["rounds"] == 2
+
+    # A stop after committing metadata but before unlinking can leave old files.
+    write_summary(1, 1000)
+    write_summary(2, 40)
+    processor.cleanup(tmp_path, 3, [pair], repeat_state=json.loads(metadata.read_text()))
+    recap = pd.read_csv(tmp_path / "Detector_RawRaysOutgoing.csv")
+    assert recap["metric"].tolist() == [20]
+    assert recap["Contributing repeats"].tolist() == [3]
+    assert recap["other"].isna().all()
+    assert not list(tmp_path.glob("round_*/*.dat"))
+    assert len(json.loads(metadata.read_text())["totals"]) == 1
+
+
+def test_repeat_metadata_rejects_different_scan(tmp_path):
+    import json
+    from pathlib import Path
+
+    rml = Path(__file__).resolve().parents[1] / "data" / "rml" / "dipole.rml"
+    sim = Simulate(str(rml))
+    beamline = sim.rml.beamline
+    sim.path = str(tmp_path)
+    sim.exports = [{beamline.Dipole: ["RawRaysOutgoing"]}]
+    sim.raypyng_analysis = True
+    param = beamline.Dipole.photonEnergy
+    sim.params = [{param: [500, 1000]}]
+    sim.overwrite_rml = True
+    sim._initialize_simulation_directory()
+    original = sim._load_repeat_state(False)
+    original["rounds"] = 2
+    metadata = Path(sim.sim_path) / "raypyng_repeat_metadata.json"
+    metadata.write_text(json.dumps(original), encoding="utf-8")
+    sim.sp._write_value_to_param(param, 1000)
+    sim.repeat = 10
+    assert sim._load_repeat_state(False) == original
+
+    sim.params = [{param: [700, 1000]}]
+    with pytest.raises(ValueError, match="different setup"):
+        sim._load_repeat_state(False)
+    assert sim._load_repeat_state(True)["rounds"] == 0
