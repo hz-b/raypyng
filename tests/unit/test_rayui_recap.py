@@ -98,7 +98,7 @@ def test_create_rayui_recap_files_per_configured_export(sim: Simulate):
         "Dipole_bandwidth",
     ]
     assert dipole["Dipole_photonEnergy"].tolist() == [101.0, 201.0]
-    assert dipole["Dipole_bandwidth"].tolist() == [0.2, 0.3]
+    assert dipole["Dipole_bandwidth"].tolist() == pytest.approx([0.2, 0.3], rel=1e-12, abs=0)
 
 
 def test_rayui_recap_missing_file_raises_clear_error(sim: Simulate):

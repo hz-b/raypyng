@@ -131,10 +131,10 @@ def test_parallel_streamed_sweep_resume_and_csv_mode(rayui_api, rayui_path, tmp_
         with pytest.raises(KeyboardInterrupt):
             sim.run(multiprocessing=2, force=True, remove_rawrays=True)
     output = Path(sim.sim_path)
-    (output / "round_0" / "0_Dipole_analyzed_rays_RawRaysOutgoing.dat").unlink()
+    (output / "round_0" / "0_analyzed_point.json").unlink()
 
     cleanup = PostProcess.cleanup
-    complete_point = output / "round_0" / "1_Dipole_analyzed_rays_RawRaysOutgoing.dat"
+    complete_point = output / "round_0" / "1_analyzed_point.json"
     original_mtime = complete_point.stat().st_mtime_ns
 
     def verify_resume(self, *args, **kwargs):
@@ -175,7 +175,7 @@ def test_extend_completed_sweep_after_removing_round_folders(rayui_path, tmp_pat
     metadata = root / "raypyng_repeat_metadata.json"
     first_state = json.loads(metadata.read_text())
     assert first_state["rounds"] == 2
-    assert not list(root.rglob("*_analyzed_rays_*.dat"))
+    assert not list(root.rglob("*_analyzed*"))
 
     extended = make_sim(4)
     extended.run(multiprocessing=2, remove_rawrays=True, remove_round_folders=True)
@@ -183,6 +183,6 @@ def test_extend_completed_sweep_after_removing_round_folders(rayui_path, tmp_pat
     assert state["rounds"] == 4
     assert set(state["totals"]) == set(first_state["totals"])
     assert {Path(path).parent.name for path in extended.sim_list_path} == {"round_2", "round_3"}
-    assert not list(root.rglob("*_analyzed_rays_*.dat"))
+    assert not list(root.rglob("*_analyzed*"))
     recap = pd.read_csv(root / "Dipole_RawRaysOutgoing.csv")
     assert recap["Contributing repeats"].tolist() == [4, 4]
