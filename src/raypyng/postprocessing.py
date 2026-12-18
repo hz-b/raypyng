@@ -13,6 +13,19 @@ from natsort import natsorted, ns
 from .diodes import AXUVDiode, GaASPDiode
 from .rml import RMLFile
 
+_POINT_SUMMARY_SUFFIX = "_analyzed_point.json"
+
+
+def _write_summary_json(path, data):
+    staged = tempfile.NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8", delete=False)
+    staged_path = Path(staged.name)
+    try:
+        with staged:
+            json.dump(data, staged, separators=(",", ":"), ensure_ascii=False)
+        os.replace(staged_path, path)
+    finally:
+        staged_path.unlink(missing_ok=True)
+
 
 class RayProperties:
     def __init__(self, input=None, filename=None, undulator_table=None):
@@ -84,6 +97,12 @@ class PostProcess:
         self.format_saved_files = ".dat"
         self.axuv_diode = AXUVDiode()
         self.gaasp_diode = GaASPDiode()
+
+    def _reuse_lookup_tables(self, undulator_table, efficiency):
+        self._shared_undulator = undulator_table
+        self._shared_efficiency = efficiency
+        self._harmonics = {}
+        self._efficiency_curve = None
 
     def _list_files(self, dir_path: str, contain_str: str = None, end_filename: str = None):
         """
@@ -285,15 +304,17 @@ class PostProcess:
         undulator_table=None,
         efficiency=None,
         raw_array=None,
+        source_properties=None,
+        summary_rows=None,
     ):
         if suffix is None:
             suffix = ""
         else:
             if suffix[0] != "_":
                 suffix = "_" + suffix
-        source_photon_flux, source_n_rays, energy, bw_source = self._extract_source_properties(
-            rml_filename
-        )
+        if source_properties is None:
+            source_properties = self._extract_source_properties(rml_filename)
+        source_photon_flux, source_n_rays, energy, bw_source = source_properties
         # deal with the case that the source has no photon flux
         try:
             source_photon_flux = float(source_photon_flux)
@@ -413,6 +434,15 @@ class PostProcess:
                         self.gaasp_diode.convert_photons_to_amp(energy, photon_flux)
                     )
 
+        if summary_rows is not None:
+            # Feed the exact same CSV tokens to the repeat reducer as legacy summaries.
+            reader = csv.reader(io.StringIO(ray_properties.df.to_csv(index=False)))
+            summary_rows[(exported_element, exported_object)] = (
+                next(reader),
+                next(reader),
+            )
+            return
+
         new_filename = os.path.join(
             dir_path, sim_number + exported_element + "_analyzed_rays" + suffix + ".dat"
         )
@@ -428,16 +458,12 @@ class PostProcess:
         return
 
     def _calculate_flux_undulator_table(self, energy, percent, undulator_table, harmonic):
-        energy_column = f"Energy{harmonic}[eV]"
-        photons_column = f"Photons{harmonic}"
-
-        harmonic_table = undulator_table[[energy_column, photons_column]].dropna()
-        if not harmonic_table[energy_column].is_monotonic_increasing:
-            harmonic_table = harmonic_table.sort_values(by=energy_column)
-
-        harmonic_energies = harmonic_table[energy_column].to_numpy(dtype=float)
-        harmonic_photons = harmonic_table[photons_column].to_numpy(dtype=float)
-
+        if undulator_table is getattr(self, "_shared_undulator", None):
+            if harmonic not in self._harmonics:
+                self._harmonics[harmonic] = self._prepare_harmonic(undulator_table, harmonic)
+            harmonic_energies, harmonic_photons = self._harmonics[harmonic]
+        else:
+            harmonic_energies, harmonic_photons = self._prepare_harmonic(undulator_table, harmonic)
         if harmonic_energies.size == 0:
             return np.nan
 
@@ -454,6 +480,25 @@ class PostProcess:
         # Calculate the flux based on the percentage
         flux = source_photon_flux * (percent / 100)
         return flux
+
+    @staticmethod
+    def _prepare_harmonic(undulator_table, harmonic):
+        energy_column = f"Energy{harmonic}[eV]"
+        photons_column = f"Photons{harmonic}"
+        table = undulator_table[[energy_column, photons_column]].dropna()
+        if not table[energy_column].is_monotonic_increasing:
+            table = table.sort_values(by=energy_column)
+        return table[energy_column].to_numpy(dtype=float), table[photons_column].to_numpy(
+            dtype=float
+        )
+
+    @staticmethod
+    def _prepare_efficiency(efficiency):
+        sorted_table = efficiency.sort_values(by="Energy[eV]")
+        return (
+            sorted_table["Energy[eV]"].to_numpy(),
+            sorted_table["Efficiency"].to_numpy(),
+        )
 
     def _flux_permil_perbw(self, bandwidth, source_bandwidth, photon_flux):
         if bandwidth != 0:
@@ -481,13 +526,13 @@ class PostProcess:
         """
         perc = n_rays_survived / source_n_rays * 100
         if efficiency is not None and photon_energy is not None:
-            # Ensure the DataFrame is sorted by 'Energy[eV]' for interpolation
-            efficiency = efficiency.sort_values(by="Energy[eV]")
-
-            # Perform linear interpolation to find the efficiency at the given photon energy
-            interpolated_efficiency = np.interp(
-                photon_energy, efficiency["Energy[eV]"], efficiency["Efficiency"]
-            )
+            if efficiency is getattr(self, "_shared_efficiency", None):
+                if self._efficiency_curve is None:
+                    self._efficiency_curve = self._prepare_efficiency(efficiency)
+                energies, values = self._efficiency_curve
+            else:
+                energies, values = self._prepare_efficiency(efficiency)
+            interpolated_efficiency = np.interp(photon_energy, energies, values)
 
             # Multiply the percentage by the interpolated efficiency
             perc *= interpolated_efficiency
@@ -505,8 +550,8 @@ class PostProcess:
         """Reads all the results of the postprocessing process and summarize
         them in a single file for each exported object.
 
-        This functions reads all the temporary files created by :code:`self.postprocess_RawRays()`
-        saves one file for each exported element in dir_path, and deletes the temporary files.
+        Reads atomic point summaries or legacy per-export summaries, writes one final
+        CSV for each exported element, and deletes the consumed temporary files.
         Numeric values are averaged over the rounds present for each simulation and export.
         Each output row retains its simulation number and the number of contributing repeats.
 
@@ -546,40 +591,24 @@ class PostProcess:
                 if name.endswith(".rml")
             }
 
-        consumed_files = []
+        consumed_files = set()
         missing_pairs = []
         totals = {}
-        for object_name, export_type in unique_export_pairs:
-            analyzed_rays = None
-            contributions = Counter()
-            suffix = object_name + "_analyzed_rays_" + export_type + self.format_saved_files
-            key = json.dumps([object_name, export_type])
-            if previous_rounds:
-                analyzed_rays = pd.read_csv(
-                    io.StringIO(repeat_state["totals"][key]),
+        sums = {}
+        counts_by_pair = {pair: Counter() for pair in unique_export_pairs}
+        if previous_rounds:
+            for pair in unique_export_pairs:
+                sums[pair] = pd.read_csv(
+                    io.StringIO(repeat_state["totals"][json.dumps(pair)]),
                     index_col="Simulation Number",
                     float_precision="round_trip",
                 )
-                contributions.update(dict.fromkeys(analyzed_rays.index, previous_rounds))
-            for entries in round_entries.values():
-                # Parse each shared schema once, preserving pandas' CSV and NA semantics.
-                records_by_header = {}
-                for sim_index in expected_ids:
-                    f = entries.get(f"{sim_index}_{suffix}")
-                    if f is None:
-                        continue
-                    with open(f, newline="", encoding="utf-8-sig") as source:
-                        reader = csv.reader(source)
-                        header = tuple(next(reader, []))
-                        rows = [row for row in reader if row]
-                    if len(rows) != 1 or not header or len(rows[0]) != len(header):
-                        raise ValueError(f"Expected one analyzed row matching the header in {f}")
-                    records_by_header.setdefault(header, []).append([sim_index, *rows[0]])
-                    contributions[sim_index] += 1
-                    consumed_files.append(Path(f))
-
-                if not records_by_header:
-                    continue
+                counts_by_pair[pair].update(dict.fromkeys(sums[pair].index, previous_rounds))
+        for entries in round_entries.values():
+            rows_by_pair = self._read_round_summaries(
+                entries, expected_ids, unique_export_pairs, consumed_files
+            )
+            for pair, records_by_header in rows_by_pair.items():
                 frames = []
                 for header, records in records_by_header.items():
                     buffer = io.StringIO()
@@ -589,10 +618,11 @@ class PostProcess:
                     buffer.seek(0)
                     frames.append(pd.read_csv(buffer, index_col="_sim_index"))
                 round_df = pd.concat(frames)
-
-                if analyzed_rays is None:
-                    analyzed_rays = round_df
+                counts_by_pair[pair].update(round_df.index)
+                if pair not in sums:
+                    sums[pair] = round_df
                     continue
+                analyzed_rays = sums[pair]
                 common_idx = analyzed_rays.index.intersection(round_df.index)
                 new_idx = round_df.index.difference(analyzed_rays.index)
                 numeric_cols = analyzed_rays.select_dtypes(include="number").columns
@@ -601,8 +631,13 @@ class PostProcess:
                         common_idx, numeric_cols
                     ]
                 if len(new_idx):
-                    analyzed_rays = pd.concat([analyzed_rays, round_df.loc[new_idx]])
+                    sums[pair] = pd.concat([analyzed_rays, round_df.loc[new_idx]])
 
+        for pair in unique_export_pairs:
+            object_name, export_type = pair
+            key = json.dumps(pair)
+            analyzed_rays = sums.get(pair)
+            contributions = counts_by_pair[pair]
             if analyzed_rays is None:
                 missing_pairs.append((object_name, export_type))
                 continue
@@ -630,18 +665,13 @@ class PostProcess:
             )
 
         if repeat_state is not None:
-            state = {"signature": repeat_state["signature"], "rounds": repeat, "totals": totals}
+            state = {
+                "signature": repeat_state["signature"],
+                "rounds": repeat,
+                "totals": totals,
+            }
             target = Path(dir_path) / "raypyng_repeat_metadata.json"
-            staged = tempfile.NamedTemporaryFile(
-                dir=dir_path, mode="w", encoding="utf-8", delete=False
-            )
-            staged_path = Path(staged.name)
-            try:
-                with staged:
-                    json.dump(state, staged, separators=(",", ":"))
-                os.replace(staged_path, target)
-            finally:
-                staged_path.unlink(missing_ok=True)
+            _write_summary_json(target, state)
             repeat_state.update(state)
             # If a previous run stopped after committing metadata, its temporary
             # summaries already contributed to the totals and can now be removed.
@@ -651,13 +681,100 @@ class PostProcess:
             }
             for rnd in range(previous_rounds):
                 folder = Path(dir_path) / f"round_{rnd}"
-                for path in folder.glob("*_analyzed_rays_*.dat"):
+                for path in folder.glob("*_analyzed_*"):
                     prefix, _, suffix = path.name.partition("_")
-                    if suffix in suffixes and prefix.isdecimal() and int(prefix) in expected_ids:
-                        consumed_files.append(path)
+                    if (
+                        (suffix in suffixes or suffix == _POINT_SUMMARY_SUFFIX[1:])
+                        and prefix.isdecimal()
+                        and int(prefix) in expected_ids
+                    ):
+                        consumed_files.add(path)
 
         for path in consumed_files:
-            path.unlink(missing_ok=True)
+            Path(path).unlink(missing_ok=True)
+
+    def _read_round_summaries(self, entries, expected_ids, pairs, consumed_files):
+        rows_by_pair = {}
+        expected_pairs = set(pairs)
+        suffixes = {
+            pair: f"_{pair[0]}_analyzed_rays_{pair[1]}{self.format_saved_files}" for pair in pairs
+        }
+        for index in expected_ids:
+            bundle = entries.get(f"{index}{_POINT_SUMMARY_SUFFIX}")
+            if bundle is not None:
+                with open(bundle, encoding="utf-8") as source:
+                    bundled_rows = json.load(source)
+                rows = {
+                    (element, dataset): (header, row)
+                    for element, dataset, header, row in bundled_rows
+                }
+                if (
+                    len(rows) != len(bundled_rows)
+                    or rows.keys() != expected_pairs
+                    or any(not header or len(header) != len(row) for header, row in rows.values())
+                ):
+                    raise ValueError(f"Invalid analyzed point summary in {bundle}")
+                consumed_files.add(bundle)
+            for pair, suffix in suffixes.items():
+                legacy = entries.get(f"{index}{suffix}")
+                if bundle is not None:
+                    header, row = rows[pair]
+                elif legacy is not None:
+                    with open(legacy, newline="", encoding="utf-8-sig") as source:
+                        reader = csv.reader(source)
+                        header = tuple(next(reader, []))
+                        records = [row for row in reader if row]
+                    if len(records) != 1 or not header or len(records[0]) != len(header):
+                        raise ValueError(
+                            f"Expected one analyzed row matching the header in {legacy}"
+                        )
+                    row = records[0]
+                else:
+                    continue
+                if legacy is not None:
+                    consumed_files.add(legacy)
+                rows_by_pair.setdefault(pair, {}).setdefault(tuple(header), []).append(
+                    [index, *row]
+                )
+        return rows_by_pair
+
+
+class _PointAnalysis:
+    def __init__(self, postprocess, rml_filename, undulator_table, efficiency):
+        self.postprocess = postprocess
+        self.rml_filename = rml_filename
+        self.source_properties = postprocess._extract_source_properties(rml_filename)
+        self.undulator_table = undulator_table
+        self.efficiency = efficiency
+        self.rows = {}
+        self.consumed_raw = []
+
+    def analyze(self, export, corrections, remove_rawrays, raw_array=None):
+        element, dataset, directory, prefix = export
+        self.postprocess._postprocess_ray_data(
+            *export,
+            self.rml_filename,
+            undulator_table=self.undulator_table,
+            efficiency=corrections.get((element, dataset), self.efficiency),
+            raw_array=raw_array,
+            source_properties=self.source_properties,
+            summary_rows=self.rows,
+        )
+        if raw_array is None and remove_rawrays:
+            self.consumed_raw.append(Path(directory) / f"{prefix}{element}-{dataset}.csv")
+
+    def publish(self, exports):
+        expected = {(element, dataset) for element, dataset, _, _ in exports}
+        if expected != self.rows.keys():
+            raise ValueError(f"Incomplete analyzed results for {self.rml_filename}")
+        _, _, directory, prefix = exports[0]
+        path = Path(directory) / f"{prefix.rstrip('_')}{_POINT_SUMMARY_SUFFIX}"
+        _write_summary_json(
+            path,
+            [[*pair, header, row] for pair, (header, row) in self.rows.items()],
+        )
+        for path in self.consumed_raw:
+            remove_file(path)
 
 
 class PostProcessAnalyzed:

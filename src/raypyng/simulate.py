@@ -22,7 +22,7 @@ import psutil
 from tqdm import tqdm
 
 from .helper_functions import RingBuffer
-from .postprocessing import PostProcess
+from .postprocessing import _POINT_SUMMARY_SUFFIX, PostProcess, _PointAnalysis
 from .recipes import SimulationRecipe
 from .rml import ObjectElement, ParamElement, RMLFile
 from .runner import RayUIAPI, RayUIRunner
@@ -1017,6 +1017,14 @@ class Simulate:
         """True only if all output files exist AND have mtime >= since (wall-clock seconds)."""
         round_folder = "round_" + str(repeat)
         folder = os.path.join(self.sim_path, round_folder)
+        if self.raypyng_analysis:
+            summary = Path(folder) / f"{sim_index}{_POINT_SUMMARY_SUFFIX}"
+            try:
+                return summary.stat().st_mtime >= since
+            except FileNotFoundError:
+                pass
+            except OSError:
+                return False
         for export_config in self._exports_list:
             if self.raypyng_analysis:
                 path = os.path.join(
@@ -1077,6 +1085,11 @@ class Simulate:
             return False
         round_folder = "round_" + str(repeat)
         folder = os.path.join(self.sim_path, round_folder)
+        if (
+            self.raypyng_analysis
+            and (Path(folder) / f"{sim_index}{_POINT_SUMMARY_SUFFIX}").is_file()
+        ):
+            return False
         for export_config in self._exports_list:
             if self.raypyng_analysis:
                 export_file = os.path.join(
@@ -1113,9 +1126,15 @@ class Simulate:
         found_per_export = {suffix: set() for suffix in expected_suffixes}
         self.logger.info(f"Scanning round {round_number} outputs in {round_folder}")
 
+        bundled_ids = set()
         with os.scandir(round_folder) as entries:
             for entry in entries:
                 if not entry.is_file():
+                    continue
+                if self.raypyng_analysis and entry.name.endswith(_POINT_SUMMARY_SUFFIX):
+                    prefix = entry.name.removesuffix(_POINT_SUMMARY_SUFFIX)
+                    if prefix.isdecimal() and int(prefix) in expected_ids:
+                        bundled_ids.add(int(prefix))
                     continue
                 for suffix in expected_suffixes:
                     if entry.name.endswith(suffix):
@@ -1137,7 +1156,7 @@ class Simulate:
             for repeat, index in getattr(self, "_unfinished_attempts", ())
             if repeat == round_number
         }
-        return sorted((expected_ids - completed_ids) | unfinished)
+        return sorted((expected_ids - (completed_ids | bundled_ids)) | unfinished)
 
     def _make_exports_list(self, sim_number, round_n):
         exports_list = []
@@ -1928,7 +1947,15 @@ class Simulate:
                             max_workers=num_workers,
                             mp_context=mp_context,
                             initializer=_initialize_rayui_worker,
-                            initargs=(num_workers, registry.name),
+                            initargs=(
+                                num_workers,
+                                registry.name,
+                                (
+                                    (self.undulator_table, self.efficiency)
+                                    if self.raypyng_analysis
+                                    else None
+                                ),
+                            ),
                         )
                     self._wait_for_simulation_batch(
                         simulations_durations,
@@ -2413,24 +2440,16 @@ def run_rml_func_rayx(parameters):
             z_resolution_nm=graxpy_z_resolution_nm,
         )
     api = RayXAPI()
-    pp = PostProcess()
     try:
         api.load(rml_filename)
         api.trace()
         for export_params in exports:
             api.export(*export_params, timeout=60)
-        if raypyng_analysis:
+        if raypyng_analysis and exports:
+            point = _point_analysis(rml_filename, undulator_table, efficiency)
             for export_params in exports:
-                eff = corrections.get(tuple(export_params[:2]), efficiency)
-                pp.postprocess_RawRays(
-                    *export_params,
-                    rml_filename,
-                    suffix=export_params[1],
-                    remove_rawrays=remove_rawrays,
-                    undulator_table=undulator_table,
-                    efficiency=eff,
-                )
-            _validate_analyzed_exports(exports, rml_filename)
+                point.analyze(export_params, corrections, remove_rawrays)
+            point.publish(exports)
     except Exception as e:
         print(f"ERROR! Got exception while processing {rml_filename}: {e}", flush=True)
         raise
@@ -2440,8 +2459,13 @@ def run_rml_func_rayx(parameters):
 class _RayUIWorker:
     """Own one process in this pool worker and retire it between points."""
 
-    def __init__(self, workers, registry=None):
+    def __init__(self, workers, registry=None, analysis_tables=None):
         self.workers = workers
+        self.analysis_tables = analysis_tables
+        self.postprocess = None
+        if analysis_tables is not None:
+            self.postprocess = PostProcess()
+            self.postprocess._reuse_lookup_tables(*analysis_tables)
         self.progress_path = Path(registry) / f"{os.getpid()}.progress" if registry else None
         self.last_progress = float("-inf")
         self.runner = None
@@ -2492,13 +2516,23 @@ class _RayUIWorker:
 _rayui_worker = None
 
 
-def _initialize_rayui_worker(workers, registry=None):
+def _initialize_rayui_worker(workers, registry=None, analysis_tables=None):
     from . import runner
 
     global _rayui_worker
     runner._process_registry = registry
-    _rayui_worker = _RayUIWorker(workers, registry)
+    _rayui_worker = _RayUIWorker(workers, registry, analysis_tables)
     Finalize(None, _rayui_worker.close, exitpriority=10)
+
+
+def _point_analysis(rml_filename, undulator_table, efficiency):
+    if _rayui_worker is not None and _rayui_worker.postprocess is not None:
+        pp = _rayui_worker.postprocess
+        undulator_table, efficiency = _rayui_worker.analysis_tables
+    else:
+        pp = PostProcess()
+        pp._reuse_lookup_tables(undulator_table, efficiency)
+    return _PointAnalysis(pp, rml_filename, undulator_table, efficiency)
 
 
 def run_rml_func(parameters):
@@ -2526,7 +2560,6 @@ def run_rml_func(parameters):
         graxpy_z_resolution_nm,
     ), exports = parameters
     worker = _rayui_worker or _RayUIWorker(1)
-    pp = PostProcess()
     try:
         api = worker.start_point(ray_path, hide)
         probe_streaming = (
@@ -2556,31 +2589,28 @@ def run_rml_func(parameters):
             for export_params in exports:
                 if api.export(*export_params, timeout=60) is False:
                     raise RuntimeError(f"Ray-UI export failed for {rml_filename}")
-        for export_params in exports if raypyng_analysis else ():
+        point = (
+            _point_analysis(rml_filename, undulator_table, efficiency)
+            if raypyng_analysis and exports
+            else None
+        )
+        for export_params in exports if point is not None else ():
             element, dataset, _, _ = export_params
             raw_array = None
             if stream and dataset in _STREAMED_RAY_DATASETS:
                 payload_limit = min(
-                    64 * 1024**2, psutil.virtual_memory().available // (16 * worker.workers)
+                    64 * 1024**2,
+                    psutil.virtual_memory().available // (16 * worker.workers),
                 )
                 raw_array = api._read_raw_array(
                     element, dataset, payload_limit, worker.report_progress
                 )
             if stream and raw_array is None and api.export(*export_params, timeout=60) is False:
                 raise RuntimeError(f"Ray-UI export failed for {rml_filename}")
-            eff = corrections.get((element, dataset), efficiency)
-            options = dict(suffix=dataset, undulator_table=undulator_table, efficiency=eff)
-            if raw_array is None:
-                pp.postprocess_RawRays(
-                    *export_params, rml_filename, remove_rawrays=remove_rawrays, **options
-                )
-            else:
-                pp._postprocess_ray_data(
-                    *export_params, rml_filename, raw_array=raw_array, **options
-                )
-                del raw_array
-        if raypyng_analysis:
-            _validate_analyzed_exports(exports, rml_filename)
+            point.analyze(export_params, corrections, remove_rawrays, raw_array)
+            del raw_array
+        if point is not None:
+            point.publish(exports)
     except BaseException as e:
         worker.close(graceful=False)
         print(f"ERROR! Got exception while processing {rml_filename}: {e}", flush=True)
@@ -2590,21 +2620,3 @@ def run_rml_func(parameters):
     et = time.time()
     simulation_duration = et - st
     return simulation_duration, rml_filename
-
-
-def _validate_analyzed_exports(exports, rml_filename):
-    """Fail the worker before returning if postprocessing did not create its outputs."""
-    missing = []
-    for element, export_type, directory, sim_prefix in exports:
-        analyzed = os.path.join(
-            directory,
-            f"{sim_prefix}{element}_analyzed_rays_{export_type}.dat",
-        )
-        if not os.path.exists(analyzed):
-            raw = os.path.join(directory, f"{sim_prefix}{element}-{export_type}.csv")
-            missing.append(f"{analyzed} (raw export: {raw})")
-    if missing:
-        raise FileNotFoundError(
-            f"Worker completed RML but missing analyzed export(s) for {rml_filename}:\n"
-            + "\n".join(f"- {path}" for path in missing)
-        )

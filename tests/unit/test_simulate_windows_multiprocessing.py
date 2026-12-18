@@ -413,18 +413,6 @@ def test_final_check_reports_one_retry_failure_message(sim, monkeypatch, capsys)
     assert "Simulation completed successfully." not in capsys.readouterr().out
 
 
-def test_validate_analyzed_exports_reports_raw_and_expected_paths(tmp_path):
-    exports = [["ExitSlit", "RawRaysIncoming", str(tmp_path), "0_"]]
-
-    with pytest.raises(FileNotFoundError) as exc_info:
-        simulate_module._validate_analyzed_exports(exports, "simulation.rml")
-
-    message = str(exc_info.value)
-    assert "simulation.rml" in message
-    assert "0_ExitSlit_analyzed_rays_RawRaysIncoming.dat" in message
-    assert "0_ExitSlit-RawRaysIncoming.csv" in message
-
-
 def test_cleanup_uses_pool_registry_and_checks_pid_reuse(sim, tmp_path, monkeypatch):
     terminated = []
 
