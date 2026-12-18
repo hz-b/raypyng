@@ -30,6 +30,12 @@ All notable changes to this project will be documented in this file.
 - Read source properties from both legacy and current RAY-UI RML layouts during raw-ray postprocessing.
 - Parse raw-ray CSV units rows correctly and retain numeric postprocessing results.
 
+## [2.0.0a7] - 18-December-2026
+
+### Fixed
+
+- Automatic RAY-UI worker selection respects CPU affinity where available and leaves roughly a quarter of the available CPUs free for startup. With 16 allowed CPUs and sufficient RAM, it selects 12 workers. The `max` mode also respects CPU affinity.
+
 ## [2.0.0] - 3-July-2026
 
 ### Added
