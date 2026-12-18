@@ -234,7 +234,7 @@ def test_wait_for_simulation_batch_updates_progress_when_late_artifact_appears(
         lambda pending, timeout, return_when: (set(), set(pending)),
     )
     monkeypatch.setattr(sim, "_is_simulation_missing", lambda *_args: True)
-    artifact_states = iter([True, False])
+    artifact_states = iter([False, False, True, False])
     monkeypatch.setattr(sim, "_sim_output_is_fresh", lambda *_args: next(artifact_states, False))
 
     params = ("dummy.rml", False, False, False, None, False, None, None, False, 15, 0.1, 0.1)
@@ -493,7 +493,7 @@ def test_stalled_pool_is_retired_before_more_work_is_submitted(sim, monkeypatch)
     monkeypatch.setattr(sim, "_round_points", lambda *args: iter([0, 1]))
     monkeypatch.setattr(sim, "_final_check_on_simulations_and_shutdown", lambda bar: (False, bar))
 
-    def submit(durations, batch, executor, pbar, more_points):
+    def submit(durations, batch, executor, pbar, more_points, progress_directory):
         events.append(("submit", executor, batch))
         sim._executor_has_unfinished_futures = executor == 0
 

@@ -1,5 +1,6 @@
 import csv
 import io
+import json
 import os
 import tempfile
 from collections import Counter
@@ -259,6 +260,32 @@ class PostProcess:
                 prepended `_`, e.g., ``0_``. Defaults to None.
         """
 
+        return self._postprocess_ray_data(
+            exported_element,
+            exported_object,
+            dir_path,
+            sim_number,
+            rml_filename,
+            suffix=suffix,
+            remove_rawrays=remove_rawrays,
+            undulator_table=undulator_table,
+            efficiency=efficiency,
+        )
+
+    def _postprocess_ray_data(
+        self,
+        exported_element,
+        exported_object,
+        dir_path,
+        sim_number,
+        rml_filename,
+        *,
+        suffix=None,
+        remove_rawrays=False,
+        undulator_table=None,
+        efficiency=None,
+        raw_array=None,
+    ):
         if suffix is None:
             suffix = ""
         else:
@@ -276,23 +303,24 @@ class PostProcess:
         filename = os.path.join(
             dir_path, sim_number + exported_element + "-" + exported_object + ".csv"
         )
-        # RAY-UI exports carry a three-line preamble: a "sep=<TAB>" hint, the column
-        # names, and a units row ("#  #  #  mm  mm ... eV").  ``comment="#"`` drops
-        # the units row -- np.genfromtxt used to do this only as a side effect of its
-        # default comments='#'.  Without it pandas reads that row as strings, turns
-        # every column into object dtype, and the analysis below silently NaNs out.
-        required = {
-            f"{exported_element}_{column}" for column in ("EN", "OX", "OY", "DX", "DY", "DZ")
-        }
-        analysis_columns = required | {f"{exported_element}_W"}
-        rays = pd.read_csv(
-            filename,
-            sep="\t",
-            skiprows=1,
-            comment="#",
-            dtype=np.float64,
-            usecols=lambda col: col in analysis_columns,
-        )
+        ray_fields = ("EN", "OX", "OY", "DX", "DY", "DZ")
+        required = {f"{exported_element}_{column}" for column in ray_fields}
+        if raw_array is None:
+            # Skip RAY-UI's separator hint and drop its commented units row.
+            analysis_columns = required | {f"{exported_element}_W"}
+            rays = pd.read_csv(
+                filename,
+                sep="\t",
+                skiprows=1,
+                comment="#",
+                dtype=np.float64,
+                usecols=lambda col: col in analysis_columns,
+            )
+        else:
+            filename = f"RAY-UI rawdata for {exported_element}/{exported_object}"
+            rays = pd.DataFrame(
+                {f"{exported_element}_{column}": raw_array[column] for column in ray_fields}
+            )
         missing = required.difference(rays.columns)
         if missing:
             raise ValueError(f"{filename} is missing required ray columns: {sorted(missing)}")
@@ -395,7 +423,7 @@ class PostProcess:
             os.replace(staged_path, new_filename)
         finally:
             staged_path.unlink(missing_ok=True)
-        if remove_rawrays:
+        if raw_array is None and remove_rawrays:
             remove_file(filename)
         return
 
@@ -471,6 +499,8 @@ class PostProcess:
         dir_path: str = None,
         repeat: int = 1,
         export_pairs: list = None,
+        *,
+        repeat_state=None,
     ):
         """Reads all the results of the postprocessing process and summarize
         them in a single file for each exported object.
@@ -484,6 +514,7 @@ class PostProcess:
             dir_path (str, optional): The path to the folder to cleanup. Defaults to None.
             repeat (int, optional): number of rounds of simulations. Defaults to 1.
             export_pairs (list, optional): list of (object_name, export_type) tuples.
+            repeat_state: Running totals and completed round count for a matching sweep.
         """
         export_pairs = [] if export_pairs is None else export_pairs
         unique_export_pairs = []
@@ -494,12 +525,13 @@ class PostProcess:
             seen.add(export_pair)
             unique_export_pairs.append(export_pair)
 
-        # Issue J: scan each round directory once upfront instead of P×R times
-        round_entries: dict[int, dict[str, str]] = {}
-        for rnd in range(repeat):
-            dir_path_round = os.path.join(dir_path, "round_" + str(rnd))
+        previous_rounds = repeat_state["rounds"] if repeat_state is not None else 0
+        round_entries = {}
+        for rnd in range(previous_rounds, repeat):
+            folder = os.path.join(dir_path, f"round_{rnd}")
             try:
-                round_entries[rnd] = {e.name: e.path for e in os.scandir(dir_path_round)}
+                with os.scandir(folder) as listing:
+                    round_entries[rnd] = {entry.name: entry.path for entry in listing}
             except FileNotFoundError:
                 round_entries[rnd] = {}
 
@@ -516,12 +548,20 @@ class PostProcess:
 
         consumed_files = []
         missing_pairs = []
+        totals = {}
         for object_name, export_type in unique_export_pairs:
             analyzed_rays = None
             contributions = Counter()
             suffix = object_name + "_analyzed_rays_" + export_type + self.format_saved_files
-            for round in range(repeat):
-                entries = round_entries[round]
+            key = json.dumps([object_name, export_type])
+            if previous_rounds:
+                analyzed_rays = pd.read_csv(
+                    io.StringIO(repeat_state["totals"][key]),
+                    index_col="Simulation Number",
+                    float_precision="round_trip",
+                )
+                contributions.update(dict.fromkeys(analyzed_rays.index, previous_rounds))
+            for entries in round_entries.values():
                 # Parse each shared schema once, preserving pandas' CSV and NA semantics.
                 records_by_header = {}
                 for sim_index in expected_ids:
@@ -536,7 +576,7 @@ class PostProcess:
                         raise ValueError(f"Expected one analyzed row matching the header in {f}")
                     records_by_header.setdefault(header, []).append([sim_index, *rows[0]])
                     contributions[sim_index] += 1
-                    consumed_files.append(f)
+                    consumed_files.append(Path(f))
 
                 if not records_by_header:
                     continue
@@ -567,6 +607,13 @@ class PostProcess:
                 missing_pairs.append((object_name, export_type))
                 continue
 
+            analyzed_rays.index.name = "Simulation Number"
+            if repeat_state is not None:
+                if set(contributions) != expected_ids or any(
+                    n != repeat for n in contributions.values()
+                ):
+                    raise ValueError(f"Incomplete analyzed rounds for {object_name}/{export_type}")
+                totals[key] = analyzed_rays.sort_index().to_csv()
             counts = pd.Series(contributions)
             numeric_cols = analyzed_rays.select_dtypes(include="number").columns
             analyzed_rays[numeric_cols] = analyzed_rays[numeric_cols].div(counts, axis="index")
@@ -582,8 +629,35 @@ class PostProcess:
                 f"{missing_text}"
             )
 
+        if repeat_state is not None:
+            state = {"signature": repeat_state["signature"], "rounds": repeat, "totals": totals}
+            target = Path(dir_path) / "raypyng_repeat_metadata.json"
+            staged = tempfile.NamedTemporaryFile(
+                dir=dir_path, mode="w", encoding="utf-8", delete=False
+            )
+            staged_path = Path(staged.name)
+            try:
+                with staged:
+                    json.dump(state, staged, separators=(",", ":"))
+                os.replace(staged_path, target)
+            finally:
+                staged_path.unlink(missing_ok=True)
+            repeat_state.update(state)
+            # If a previous run stopped after committing metadata, its temporary
+            # summaries already contributed to the totals and can now be removed.
+            suffixes = {
+                f"{element}_analyzed_rays_{dataset}{self.format_saved_files}"
+                for element, dataset in unique_export_pairs
+            }
+            for rnd in range(previous_rounds):
+                folder = Path(dir_path) / f"round_{rnd}"
+                for path in folder.glob("*_analyzed_rays_*.dat"):
+                    prefix, _, suffix = path.name.partition("_")
+                    if suffix in suffixes and prefix.isdecimal() and int(prefix) in expected_ids:
+                        consumed_files.append(path)
+
         for path in consumed_files:
-            os.remove(path)
+            path.unlink(missing_ok=True)
 
 
 class PostProcessAnalyzed:
