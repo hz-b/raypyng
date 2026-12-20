@@ -1,12 +1,18 @@
 ###############################################################################
 # Reading/Writing/Modifying RML files
+from decimal import Decimal, InvalidOperation
+
 from . import xmltools as xml
 from .xmltools import XmlAttributedNameElement, XmlElement
 
 # RML 2.0 stores the parameters of an object or group in chapters instead of
 # directly below the owner. RML 1.x files use direct <param> children. Both
 # layouts (and unambiguous mixtures) are accepted.
-PARAMETER_CHAPTERS = ("placement", "opticalSurfaceProperties", "opticalSourceProperties")
+PARAMETER_CHAPTERS = (
+    "placement",
+    "opticalSurfaceProperties",
+    "opticalSourceProperties",
+)
 SOURCE_CHAPTER = "opticalSourceProperties"
 
 
@@ -87,7 +93,9 @@ class _ParameterOwnerMixin:
             if isinstance(child, ParamElement):
                 result.append(child)
             elif isinstance(child, ChapterElement):
-                result.extend(c for c in child.children() if isinstance(c, ParamElement))
+                result.extend(
+                    c for c in child.children() if isinstance(c, ParamElement)
+                )
         return result
 
     def _find_parameter(self, key):
@@ -157,7 +165,9 @@ class GroupElement(_ParameterOwnerMixin, XmlAttributedNameElement):
 
     def members(self):
         """Direct members (objects and groups) in file order."""
-        return [x for x in self.children() if isinstance(x, (ObjectElement, GroupElement))]
+        return [
+            x for x in self.children() if isinstance(x, (ObjectElement, GroupElement))
+        ]
 
     def objects(self):
         """All objects of the group in trace order."""
@@ -184,6 +194,40 @@ class TracingElement(XmlAttributedNameElement):
 
 
 ###############################################################################
+class ModelElement(XmlElement):
+    """Typed model or surface. Paths are relative to this node."""
+
+    def resolvable_name(self):
+        return self.name()
+
+    def parameter(self, path: str):
+        """Resolve e.g. emission/spectralSelection/photonEnergy without flattening."""
+        *steps, key = path.split("/")
+        nodes = [self]
+        for step in steps:
+            nodes = [child for node in nodes for child in node.get_elements(step)]
+        matches = [
+            p for node in nodes for p in node.get_elements("param") if p["id"] == key
+        ]
+        if not matches:
+            raise KeyError(path)
+        if len(matches) > 1:
+            raise AmbiguousParameterError(path)
+        return matches[0]
+
+    def surface(self, surface_id: str):
+        """Select one geometry surface by its document-local ID."""
+        surfaces = [
+            surface
+            for geometry in self.get_elements("geometry")
+            for surface in geometry.get_elements("opticalSurface")
+            if surface.attributes().original()["id"] == surface_id
+        ]
+        if len(surfaces) != 1:
+            raise KeyError(surface_id)
+        return surfaces[0]
+
+
 class ObjectElement(_ParameterOwnerMixin, XmlAttributedNameElement):
     _BOOLEAN_TOGGLES = {
         "reflectivity_enabled": {
@@ -213,6 +257,8 @@ class ObjectElement(_ParameterOwnerMixin, XmlAttributedNameElement):
         super().__init__("id", name, attributes, **kwargs)
 
     def __getattr__(self, key):
+        if key in ("sourceModel", "opticalModel") and self.get_elements(key):
+            return XmlElement.__getattr__(self, key)
         if key in self._BOOLEAN_TOGGLES:
             return object.__getattribute__(self, key)
         if key == "numberRays":
@@ -233,8 +279,9 @@ class ObjectElement(_ParameterOwnerMixin, XmlAttributedNameElement):
 
     def is_source(self) -> bool:
         """True for light sources: RML 2.0 source chapter or a local ``numberRays``."""
-        if any(
-            isinstance(c, ChapterElement) and c.name() == SOURCE_CHAPTER for c in self.children()
+        if self.get_elements("sourceModel") or any(
+            isinstance(c, ChapterElement) and c.name() == SOURCE_CHAPTER
+            for c in self.children()
         ):
             return True
         return self._find_parameter("numberRays") is not None
@@ -295,12 +342,16 @@ class ObjectElement(_ParameterOwnerMixin, XmlAttributedNameElement):
 
     def _write_boolean_toggle(self, property_name: str, enabled: bool) -> None:
         if not isinstance(enabled, bool):
-            raise TypeError(f"{property_name} expects a bool, got {type(enabled).__name__}")
+            raise TypeError(
+                f"{property_name} expects a bool, got {type(enabled).__name__}"
+            )
 
         spec = self._toggle_spec(property_name)
         param_name = spec["param"]
         param = self._require_toggle_param(param_name)
-        param.attributes()["comment"] = spec["true_comment"] if enabled else spec["false_comment"]
+        param.attributes()["comment"] = (
+            spec["true_comment"] if enabled else spec["false_comment"]
+        )
         param.cdata = spec["true_value"] if enabled else spec["false_value"]
 
     @property
@@ -364,6 +415,19 @@ class ParamElement(XmlElement):
 
 
 ###############################################################################
+def _check_count(value):
+    try:
+        count = Decimal(str(value))
+    except InvalidOperation as exc:
+        raise ValueError("Invalid numberRays") from exc
+    if (
+        not count.is_finite()
+        or not 0 <= count <= 2147483647
+        or count != count.to_integral_value()
+    ):
+        raise ValueError("numberRays must be an integer in [0, 2147483647]")
+
+
 class RMLFile:
     """Read/Write wrapper for the Ray RML files
 
@@ -408,10 +472,56 @@ class RMLFile:
         """
         if file is None:
             file = self._template
-        self._root = xml.parse(file, known_classes=self.__known_classes)
-        self.beamline = self._root.lab.beamline
-        tracing = [c for c in self._root.lab.children() if isinstance(c, TracingElement)]
-        self.tracing = tracing[0] if tracing else None
+        root = xml.parse(file, known_classes=self.__known_classes)
+        lab = root.lab
+        beamline = getattr(lab, "beamline", None)
+        component = getattr(lab, "component", None)
+        if (beamline is None) == (component is None) or isinstance(
+            beamline or component, list
+        ):
+            raise ValueError("Expected exactly one beamline or component")
+        self._validate_tracing(lab)
+        self._root = root
+        self.beamline = beamline
+        self.component = component
+        self.tracing = getattr(lab, "tracing", None)
+
+    @staticmethod
+    def _validate_tracing(lab):
+        versions = lab.get_elements("version")
+        if not versions or versions[0].cdata.strip() != "2.0.0":
+            return
+        blocks = lab.get_elements("tracing")
+        if lab.get_elements("component"):
+            if blocks:
+                raise ValueError("Components cannot contain tracing")
+            return
+        if len(blocks) != 1 or blocks[0].attributes():
+            raise ValueError("Expected one tracing block without attributes")
+        fields = blocks[0].children()
+        ids = [p.attributes().original().get("id") for p in fields]
+        if ids not in (["numberRays"], ["numberRays", "sourceRef"]):
+            raise ValueError("Expected tracing numberRays and optional sourceRef")
+        if any(
+            not isinstance(p, ParamElement) or p.children() or len(p.attributes()) != 1
+            for p in fields
+        ):
+            raise ValueError("Expected scalar tracing parameters with only an id")
+        _check_count(fields[0].cdata)
+
+    def validate_tracing(self):
+        """Check the RML 2.0.0 tracing block, including edits made via cdata."""
+        self._validate_tracing(self._root.lab)
+
+    def set_number_rays(self, count: int):
+        """Set the central count or its legacy source-local equivalent."""
+        if isinstance(count, bool) or not isinstance(count, int):
+            raise TypeError("numberRays must be an integer")
+        _check_count(count)
+        param = self.number_rays()
+        if param is None:
+            raise ValueError("No numberRays parameter")
+        param.cdata = str(count)
 
     @property
     def version(self) -> str:
@@ -433,7 +543,7 @@ class RMLFile:
             ]
             if params:
                 return params[0]
-        for oe in self.beamline.objects():
+        for oe in (self.beamline or self.component).objects():
             if oe.is_source():
                 param = oe._find_parameter("numberRays")
                 if param is not None:
@@ -442,9 +552,12 @@ class RMLFile:
 
     def sources(self):
         """Return all light sources in trace order."""
-        return [oe for oe in self.beamline.objects() if oe.is_source()]
+        return [
+            oe for oe in (self.beamline or self.component).objects() if oe.is_source()
+        ]
 
     def xml(self):
+        self.validate_tracing()
         return xml.serialize(self._root).strip()
 
     def write(self, file: str = None):
@@ -455,8 +568,9 @@ class RMLFile:
         """
         if file is None:
             file = self._filename
-        with open(file, "w") as f:
-            f.write(self.xml())
+        content = self.xml()
+        with open(file, "w", encoding="utf-8") as f:
+            f.write(content)
 
     def __str__(self) -> str:
         return f"RMLFile('{self._filename}',template='{self._template}')"
@@ -470,6 +584,10 @@ class RMLFile:
 def _known_classes():
     classes = {
         "beamline": BeamlineElement,
+        "component": BeamlineElement,
+        "sourceModel": ModelElement,
+        "opticalModel": ModelElement,
+        "opticalSurface": ModelElement,
         "object": ObjectElement,
         "group": GroupElement,
         "param": ParamElement,
