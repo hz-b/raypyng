@@ -1,5 +1,6 @@
 """Compare native scalar beam analysis with RayPyNG on the very same traced rays."""
 
+import os
 from pathlib import Path
 
 import pandas as pd
@@ -7,11 +8,41 @@ import pytest
 
 from raypyng import Simulate
 from raypyng.postprocessing import PostProcess
+from raypyng.runner import RayUIAPI, RayUIRunner
 
 pytestmark = pytest.mark.requires_ray_ui
 
 BEAMLINES = Path(__file__).resolve().parent / "fixtures/beamlines"
 RMLS = sorted(BEAMLINES.rglob("*.rml"))
+
+
+def analyze_binary(sim, params, stages):
+    directory = Path(sim.path)
+    rml = directory / "point.rml"
+    for entry in params:
+        for param, value in entry.items():
+            param.cdata = str(value)
+    sim.rml.write(rml)
+    runner = RayUIRunner(ray_path=sim.ray_path, hide=True)
+    api = RayUIAPI(runner)
+    runner.run()
+    try:
+        assert api._load_with_rawdata_probe(rml) and api._has_rawdata
+        assert api.trace(analyze=True)
+        assert api.save(rml)
+        for stage in stages:
+            assert api.export(stage, "ScalarBeamProperties", directory, "0_")
+            rays = api._read_raw_array(stage, "RawRaysOutgoing", 64 * 1024**2, lambda: None)
+            assert rays is not None, f"Missing binary ray array at {stage}"
+            PostProcess()._postprocess_ray_data(
+                stage, "RawRaysOutgoing", directory, "0_", str(rml), raw_array=rays
+            )
+    finally:
+        try:
+            api.quit()
+        finally:
+            runner.kill()
+    return directory
 
 
 @pytest.fixture(scope="module", params=RMLS, ids=lambda path: path.stem)
@@ -38,16 +69,20 @@ def summaries(request, rayui_path, tmp_path_factory):
         "ExitSlit",
     )
     stages = (intermediate, "DetectorAtFocus")
-    sim.exports = [
-        {objects[stage]: ["RawRaysOutgoing", "ScalarBeamProperties"]} for stage in stages
-    ]
-    sim.analyze = True
-    sim.run(multiprocessing=1)
-    directory = Path(sim.sim_path) / "round_0"
-    (rml,) = directory.glob("*.rml")
+    if os.environ.get("RAYPYNG_PARITY_BINARY") == "1":
+        directory = analyze_binary(sim, params, stages)
+    else:
+        sim.exports = [
+            {objects[stage]: ["RawRaysOutgoing", "ScalarBeamProperties"]} for stage in stages
+        ]
+        sim.analyze = True
+        sim.run(multiprocessing=1)
+        directory = Path(sim.sim_path) / "round_0"
+        (rml,) = directory.glob("*.rml")
+        for stage in stages:
+            PostProcess().postprocess_RawRays(stage, "RawRaysOutgoing", directory, "0_", str(rml))
     results = {}
     for stage in stages:
-        PostProcess().postprocess_RawRays(stage, "RawRaysOutgoing", directory, "0_", str(rml))
         native = pd.read_csv(
             directory / f"0_{stage}-ScalarBeamProperties.csv", sep="\t", skiprows=[0, 2]
         ).iloc[0]

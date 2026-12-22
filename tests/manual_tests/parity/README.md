@@ -175,6 +175,8 @@ Run the same-trace comparison from the repository root with the project environm
 RAYUI_PATH=~/Applications/Ray-UI_stable PYTHONPATH=src python -m pytest -q tests/manual_tests/parity/test_postprocessing.py
 ```
 
+Set `RAYPYNG_PARITY_BINARY=1` on the same command to compare the binary outgoing rays against the native scalar export. This mode requires Ray-UI's `rawdata` support and fails if an array cannot be read in full.
+
 The suite traces each RML under `fixtures/beamlines` once with 100,000 source rays and coating losses disabled. It sets the exit slit height to 1 mm where that slit exists. Pass `-k delixirs`, for example, to run just the DELIXIRS layouts.
 
 For each layout, the two observation stages are the first intermediate image plane (including image-plane bundles), or the exit slit when there is no intermediate plane, and the final detector. RayPyNG reads the outgoing rays from the same trace that produced Ray-UI's scalar export. The checks cover exact surviving count, survival percentage and five FWHM values (energy, both positions and both divergence angles). The relative tolerance is 1e-6 for percentage and widths. The native reference uses Ray-UI's fixed 101-bin analysis grid.
