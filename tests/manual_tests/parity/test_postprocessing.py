@@ -10,43 +10,54 @@ from raypyng.postprocessing import PostProcess
 
 pytestmark = pytest.mark.requires_ray_ui
 
-STAGES = ("IntermediateFocus", "DetectorAtFocus")
-QMAP = (
-    Path(__file__).resolve().parent
-    / "fixtures/beamlines/si3-qmap/rml/QMAP.rml"
-)
+BEAMLINES = Path(__file__).resolve().parent / "fixtures/beamlines"
+RMLS = sorted(BEAMLINES.rglob("*.rml"))
 
 
-@pytest.fixture(scope="module")
-def summaries(rayui_path, tmp_path_factory):
-    sim = Simulate(str(QMAP), hide=True, ray_path=rayui_path)
+@pytest.fixture(scope="module", params=RMLS, ids=lambda path: path.stem)
+def summaries(request, rayui_path, tmp_path_factory):
+    sim = Simulate(str(request.param), hide=True, ray_path=rayui_path)
     sim.path = str(tmp_path_factory.mktemp("postprocessing"))
     sim.simulation_name = "postprocessing_parity"
     beamline = sim.rml.beamline
     # Widen the exit slit and disable coating losses to populate both histograms.
     sim.reflectivity(False)
-    sim.params = [{beamline.UE65.numberRays: 100000}, {beamline.ExitSlit.openingHeight: 1.0}]
+    objects = {element["name"]: element for element in beamline.objects()}
+    params = [{sim.rml.sources()[0].numberRays: 100000}]
+    if "ExitSlit" in objects:
+        params.append({objects["ExitSlit"].openingHeight: 1.0})
+    sim.params = params
+    # Prefer the intermediate image plane. Several beamlines use the exit slit
+    # as the only intermediate observation plane.
+    intermediate = next(
+        (
+            name
+            for name, element in objects.items()
+            if name != "DetectorAtFocus" and element["type"].startswith("ImagePlane")
+        ),
+        "ExitSlit",
+    )
+    stages = (intermediate, "DetectorAtFocus")
     sim.exports = [
-        {getattr(beamline, stage): ["RawRaysOutgoing", "ScalarBeamProperties"]}
-        for stage in STAGES
+        {objects[stage]: ["RawRaysOutgoing", "ScalarBeamProperties"]} for stage in stages
     ]
     sim.analyze = True
     sim.run(multiprocessing=1)
     directory = Path(sim.sim_path) / "round_0"
     (rml,) = directory.glob("*.rml")
     results = {}
-    for stage in STAGES:
+    for stage in stages:
         PostProcess().postprocess_RawRays(stage, "RawRaysOutgoing", directory, "0_", str(rml))
         native = pd.read_csv(
             directory / f"0_{stage}-ScalarBeamProperties.csv", sep="\t", skiprows=[0, 2]
         ).iloc[0]
         python = pd.read_csv(directory / f"0_{stage}_analyzed_rays.dat").iloc[0]
         results[stage] = native, python
-    return results
+    return stages, results
 
 
 # Allow for decimal serialization of native rays and histogram scalars.
-@pytest.mark.parametrize("stage", STAGES)
+@pytest.mark.parametrize("index", [0, 1], ids=["intermediate", "detector"])
 @pytest.mark.parametrize(
     ("metric", "native_field", "rel_tol"),
     [
@@ -59,8 +70,10 @@ def summaries(rayui_path, tmp_path_factory):
         ("VerticalDivergenceFWHM", "psi_width", 1e-6),
     ],
 )
-def test_scalar_parity(summaries, stage, metric, native_field, rel_tol):
-    native, python = summaries[stage]
+def test_scalar_parity(summaries, index, metric, native_field, rel_tol):
+    stages, results = summaries
+    stage = stages[index]
+    native, python = results[stage]
     expected = native[f"{stage}_{native_field}"]
-    assert expected > 0
+    assert expected > 0, f"Empty or degenerate native {native_field} at {stage}"
     assert python[metric] == pytest.approx(expected, rel=rel_tol, abs=0)
