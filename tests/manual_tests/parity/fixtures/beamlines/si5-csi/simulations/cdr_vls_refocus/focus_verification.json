@@ -1,0 +1,27 @@
+{
+  "passed": true,
+  "results": [
+    {
+      "mode": "horizontal",
+      "waist_offset_mm": 0.4493812444618258,
+      "rms_um": 8.666687618714276,
+      "waist_rms_um": 8.666671467567593,
+      "covariance": -6.22975766199231e-10,
+      "slope_variance": 1.3862967666692455e-09,
+      "monte_carlo_se_mm": 0.675542652344498,
+      "tolerance_mm": 2.0266279570334937,
+      "passed": true
+    },
+    {
+      "mode": "vertical",
+      "waist_offset_mm": -0.35093339405552093,
+      "rms_um": 5.861823808536113,
+      "waist_rms_um": 5.8618115335939605,
+      "covariance": 4.1006911304752304e-10,
+      "slope_variance": 1.1685098083958527e-09,
+      "monte_carlo_se_mm": 0.5364609414462628,
+      "tolerance_mm": 1.6093828243387884,
+      "passed": true
+    }
+  ]
+}

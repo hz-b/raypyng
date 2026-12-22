@@ -30,7 +30,7 @@ dependencies = [
 [project.optional-dependencies]
 rayx = [
   "rayx>=0.4.5",
-  "graxpy>=0.4.4",
+  "graxpy>=0.6.3; python_version < '3.14'",
 ]
 dev = [
   "pytest>=8.0",

@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- Rayx remains an experimental backend. The current integration is retained for testing while geometry and throughput differences remain open. See the [Rayx validation status](tests/manual_tests/parity/CANDIDATE_STATUS.md).
 - Workers reuse RAY-UI between points while its process tree stays within a memory budget. The scheduler fills available slots as points finish. On macOS with RAY-UI 161.1024 and two workers, median wall time for a 40-point mixed-ray sweep fell from 33.20 s to 31.51 s across three trials per revision.
 - Cleanup reads one-row analysis exports in groups. Median cleanup time for 96 points, 20 repeats and two exports fell from 3.319 s to 0.554 s. See the [benchmark runbook](tests/manual_tests/rayui_performance.md) for individual timings and reproduction steps.
 - All beamline loops (simulation toggles, recipes, inspect, rayx pre-update, postprocessing) use `beamline.objects()`, so group members are included.

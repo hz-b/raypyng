@@ -340,7 +340,11 @@ class PostProcess:
         else:
             filename = f"RAY-UI rawdata for {exported_element}/{exported_object}"
             rays = pd.DataFrame(
-                {f"{exported_element}_{column}": raw_array[column] for column in ray_fields}
+                {
+                    f"{exported_element}_{column}": raw_array[column]
+                    for column in (*ray_fields, "W")
+                    if column in raw_array.dtype.names
+                }
             )
         missing = required.difference(rays.columns)
         if missing:

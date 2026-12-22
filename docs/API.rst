@@ -14,6 +14,11 @@ SimulationParams
 .. autoclass:: raypyng.simulate.SimulationParams
    :members:
 
+PGM geometry
+------------
+.. automodule:: raypyng.pgm
+   :members:
+
 WaveHelper
 ------------
 Some source in RAY-UI can take as an input a file obtained by simulating the 

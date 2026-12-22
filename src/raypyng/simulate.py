@@ -11,8 +11,10 @@ import sys
 import tempfile
 import time
 import traceback
+from collections.abc import Mapping
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from contextlib import suppress
+from io import StringIO
 from multiprocessing.util import Finalize
 from pathlib import Path
 
@@ -404,10 +406,13 @@ class Simulate:
         hide=False,
         ray_path=None,
         engine="ray-ui",
-        graxpy_efficiency=False,
-        graxpy_fourier_orders=15,
-        graxpy_x_resolution_nm=0.1,
-        graxpy_z_resolution_nm=0.1,
+        rayx_seed=None,
+        rayx_prepare="ray-ui",
+        graxpy_efficiency=None,
+        graxpy_fourier_orders=None,
+        graxpy_x_resolution_nm=None,
+        graxpy_z_resolution_nm=None,
+        grating_efficiency_overrides=None,
         **kwargs,
     ) -> None:
         """Initialize the class with a rml file
@@ -421,18 +426,26 @@ class Simulate:
             ray_path (str, optional): the path to the RAY-UI installation folder.
                                       If None, the program will look for RAY-UI in
                                       the standard installation paths.
+            rayx_seed (int, optional): Base seed for reproducible RayX points and repeats.
+            rayx_prepare (str, optional): "ray-ui" resolves each point using RAY-UI.
+                "direct" imports the generated RML directly and requires resolved geometry.
             engine (str, optional): simulation engine to use. ``"ray-ui"`` (default)
-                                    or ``"rayx"`` (requires ``pip install rayx``).
-            graxpy_efficiency (bool, optional): compute grating diffraction efficiency
-                                                using graxpy after each simulation.
-                                                Requires ``pip install raypyng[graxpy]``.
-                                                Defaults to False.
-            graxpy_fourier_orders (int, optional): number of Fourier orders for the
-                                                   graxpy RCWA solve. Defaults to 15.
-            graxpy_x_resolution_nm (float, optional): horizontal profile discretisation
-                                                       resolution in nm. Defaults to 0.1.
-            graxpy_z_resolution_nm (float, optional): vertical profile discretisation
-                                                      resolution in nm. Defaults to 0.1.
+                or ``"rayx"`` (requires ``pip install rayx``). Rayx automatically
+                resolves SX700 PGM geometry from the RML mount markers.
+            graxpy_efficiency (bool | None, optional): Rayx grating efficiency.
+                None detects gratings automatically, True requires a grating, and
+                False opts out. Ray-UI computes efficiency internally.
+            grating_efficiency_overrides (dict[str, pandas.DataFrame], optional):
+                Absolute efficiency curves keyed by grating name. Each curve
+                replaces the native or automatic grating loss at that element.
+                Requires Raypyng analysis and tables with `Energy[eV]` and
+                `Efficiency` columns.
+            graxpy_fourier_orders (int | None, optional): Fix the Nevière Fourier
+                order count. None selects it by convergence.
+            graxpy_x_resolution_nm (float | None, optional): Fix the horizontal
+                profile resolution in nm. None selects it by convergence.
+            graxpy_z_resolution_nm (float | None, optional): Fix the vertical
+                profile resolution in nm. None selects it by convergence.
 
         Raises:
             Exception: If the rml file is not defined an exception is raised
@@ -451,10 +464,20 @@ class Simulate:
         self.path = None  # Path for simulation execution
         self.prefix = "RAYPy_Simulation"  # Simulation prefix
         self._hide = hide  # Hide GUI leftovers
+        if rayx_seed is not None and (
+            isinstance(rayx_seed, bool)
+            or not isinstance(rayx_seed, int)
+            or not 0 <= rayx_seed < 2**32
+        ):
+            raise ValueError("rayx_seed must be an unsigned 32-bit integer or None")
+        if rayx_prepare not in ("ray-ui", "direct"):
+            raise ValueError("rayx_prepare must be 'ray-ui' or 'direct'")
+        self.rayx_seed = rayx_seed
+        self.rayx_prepare = rayx_prepare
         self._engine = engine  # Simulation engine ("ray-ui" or "rayx")
-        self.analyze = True  # Enable RAY-UI analysis
+        self.analyze = engine == "ray-ui"  # Enable native RAY-UI analysis
         self._repeat = 1  # Number of simulation repeats
-        self.raypyng_analysis = False  # Enable RAYPyNG analysis
+        self.raypyng_analysis = engine == "rayx"  # RayX uses Python analysis
         self.ray_path = ray_path  # RAY-UI installation path
         self.overwrite_rml = True  # Overwrite RML files
         self._sim_folder = None  # Simulation folder name
@@ -510,6 +533,9 @@ class Simulate:
         self.graxpy_fourier_orders = graxpy_fourier_orders
         self.graxpy_x_resolution_nm = graxpy_x_resolution_nm
         self.graxpy_z_resolution_nm = graxpy_z_resolution_nm
+        self.grating_efficiency_overrides = (
+            {} if grating_efficiency_overrides is None else grating_efficiency_overrides
+        )
 
     @property
     def possible_exports(self):
@@ -962,8 +988,36 @@ class Simulate:
 
         for param, value in param_set.items():
             self.sp._write_value_to_param(param, value)
-        if self.overwrite_rml or not os.path.exists(rml_path):
-            self.rml.write(rml_path)
+        write_rml = self.overwrite_rml or not os.path.exists(rml_path)
+        point_rml = self.rml
+        if self._engine == "rayx":
+            from .pgm import update_pgms
+
+            point_rml = (
+                RMLFile(template=StringIO(self.rml.xml())) if write_rml else RMLFile(rml_path)
+            )
+            geometries = update_pgms(point_rml)
+            write_rml = write_rml or bool(geometries)
+        if self.grating_efficiency_overrides:
+            if self._engine != "rayx":
+                point_rml = (
+                    RMLFile(template=StringIO(self.rml.xml())) if write_rml else RMLFile(rml_path)
+                )
+            for element in point_rml.beamline.objects():
+                if element["name"] in self.grating_efficiency_overrides:
+                    for field in ("gratingEfficiency", "fullEfficiency", "surfaceCoating"):
+                        param = element._find_parameter(field)
+                        if param is not None:
+                            param.cdata = "0"
+                            if field != "gratingEfficiency":
+                                param._attributes["comment"] = (
+                                    "off" if field == "fullEfficiency" else "No coating"
+                                )
+                    if hasattr(element, "reflectivityType"):
+                        element.reflectivity_enabled = False
+            write_rml = True
+        if write_rml:
+            point_rml.write(rml_path)
         self.sim_list_path.append(rml_path)
         return rml_path
 
@@ -1361,14 +1415,6 @@ class Simulate:
         else:
             raise ValueError(f"Unknown engine '{self._engine}'. Choose 'ray-ui' or 'rayx'.")
 
-        if self.graxpy_efficiency:
-            try:
-                import grax  # noqa: F401
-            except ImportError:
-                raise ImportError(
-                    "graxpy is not installed. Install it with: pip install raypyng[graxpy]"
-                ) from None
-
         self._batch_number = 0
         self._workers = multiprocessing
         self.batch_size = int(self._workers) * 5
@@ -1418,11 +1464,12 @@ class Simulate:
         elif self.analyze:
             self.logger.info("Create RAY-UI recap files")
             self._create_rayui_results_dataframe()
-        if self.graxpy_efficiency:
+        if self._engine == "rayx" and self.graxpy_efficiency is not False:
             from .graxpy_efficiency import aggregate_graxpy_results
 
             out = aggregate_graxpy_results(self.sim_path)
-            self.logger.info("graxpy efficiency aggregated to %s", out)
+            if out is not None:
+                self.logger.info("graxpy efficiency aggregated to %s", out)
         if remove_round_folders:
             self._remove_round_folders()
         total_elapsed = time.monotonic() - run_start
@@ -1779,6 +1826,11 @@ class Simulate:
             "dependent": dependent,
             "exports": self._exports_list,
             "engine": self._engine,
+            "rayx_seed": self.rayx_seed,
+            "rayx_prepare": self.rayx_prepare,
+            "rayx_version": (
+                __import__("rayx").get_info()["version"] if self._engine == "rayx" else None
+            ),
             "ray_path": self.ray_path,
             "analyze": self.analyze,
             "overwrite_rml": self.overwrite_rml,
@@ -1790,13 +1842,28 @@ class Simulate:
                 if self.undulator_table is None
                 else self.undulator_table.to_json(orient="split")
             ),
-            "graxpy": (
+            # Preserve the repeat signature for existing geometric and Ray-UI runs.
+            "graxpy": (False, 15, 0.1, 0.1),
+        }
+        if self.grating_efficiency_overrides:
+            definition["grating_efficiency_overrides"] = {
+                name: table.to_json(orient="split")
+                for name, table in sorted(self.grating_efficiency_overrides.items())
+            }
+        if self._engine == "rayx":
+            definition["automatic_pgm_geometry"] = 1
+        if self._engine == "rayx" and self.graxpy_efficiency is not False:
+            from .graxpy_efficiency import CONVERGENCE_POLICY, graxpy_version
+
+            definition["graxpy"] = (
                 self.graxpy_efficiency,
                 self.graxpy_fourier_orders,
                 self.graxpy_x_resolution_nm,
                 self.graxpy_z_resolution_nm,
-            ),
-        }
+                graxpy_version(),
+                "neviere",
+                CONVERGENCE_POLICY,
+            )
         definition = json.dumps(definition, sort_keys=True, default=str)
         return hashlib.sha256(definition.encode()).hexdigest()
 
@@ -1895,6 +1962,41 @@ class Simulate:
         pbar.set_postfix_str(f"ETA~: {eta_str}", refresh=True)
 
     def _validate_run_configuration(self):
+        if not isinstance(self.grating_efficiency_overrides, Mapping):
+            raise TypeError("Grating efficiency overrides must map grating names to DataFrames")
+        if self.grating_efficiency_overrides:
+            if not self.raypyng_analysis or not self._exports_list:
+                raise ValueError(
+                    "Grating efficiency overrides require RayPyNG analysis and raw ray exports"
+                )
+            grating_names = {
+                el["name"]
+                for el in self.rml.beamline.objects()
+                if "grating" in el["type"].casefold()
+            }
+            for name, table in self.grating_efficiency_overrides.items():
+                if name not in grating_names:
+                    raise ValueError(f"Unknown grating for efficiency override: {name!r}")
+                self._validate_efficiency(table)
+                energy = table["Energy[eV]"].to_numpy(dtype=float)
+                efficiency = table["Efficiency"].to_numpy(dtype=float)
+                if (
+                    not energy.size
+                    or not np.isfinite(energy).all()
+                    or (energy <= 0).any()
+                    or np.unique(energy).size != energy.size
+                    or not np.isfinite(efficiency).all()
+                    or ((efficiency < 0) | (efficiency > 1)).any()
+                ):
+                    raise ValueError(f"Invalid absolute efficiency curve for grating {name!r}")
+        if self._engine == "rayx":
+            unsupported = [
+                dataset
+                for _, dataset in self._iter_unique_export_pairs()
+                if dataset != "RawRaysOutgoing"
+            ]
+            if unsupported:
+                raise ValueError(f"RayX supports only RawRaysOutgoing, requested: {unsupported}")
         if self.sp is None or len(self.sp.params) == 0:
             raise ValueError(
                 "Simulation parameters are not configured. Assign 'sim.params = [...]' "
@@ -2070,6 +2172,38 @@ class Simulate:
             exp_list,
         )
         self.logger.info(f"Prepared sim number: {sim_number}: {rml_file_path}")
+        if self._engine == "rayx":
+            seed = (
+                None
+                if self.rayx_seed is None
+                else int(
+                    np.random.SeedSequence(
+                        [self.rayx_seed, sim_number, round_number]
+                    ).generate_state(1)[0]
+                )
+            )
+            simulation_params = (simulation_params[0] + (seed, self.rayx_prepare), exp_list)
+        if self.grating_efficiency_overrides:
+            point = RMLFile(rml_file_path)
+            energy = float(point.sources()[0].photonEnergy.cdata)
+            factors = {}
+            for name, table in self.grating_efficiency_overrides.items():
+                curve = table.sort_values("Energy[eV]")
+                x = curve["Energy[eV]"].to_numpy(dtype=float)
+                if not x[0] <= energy <= x[-1]:
+                    raise ValueError(
+                        f"Grating {name!r} efficiency curve does not cover {energy:g} eV"
+                    )
+                factors[name] = float(
+                    np.interp(energy, x, curve["Efficiency"].to_numpy(dtype=float))
+                )
+            pd.DataFrame(
+                [
+                    {"grating_name": name, "energy_ev": energy, "efficiency": factor}
+                    for name, factor in factors.items()
+                ]
+            ).to_csv(Path(rml_file_path).with_suffix(".grating-overrides.csv"), index=False)
+            simulation_params = (simulation_params[0] + (factors,), exp_list)
         return simulation_params
 
     def _wait_for_simulation_batch(
@@ -2425,30 +2559,52 @@ def run_rml_func_rayx(parameters):
         graxpy_fourier_orders,
         graxpy_x_resolution_nm,
         graxpy_z_resolution_nm,
+        *rayx_options,
     ), exports = parameters
     from .rayx_runner import RayXAPI, _rayui_update_rml
 
-    _rayui_update_rml(rml_filename, ray_path=_ray_path, hide=_hide)
+    seed, preparation, *overrides = rayx_options or (None, "ray-ui")
+    if preparation == "ray-ui":
+        _rayui_update_rml(rml_filename, ray_path=_ray_path, hide=_hide)
     corrections = {}
-    if graxpy_efficiency:
+    if graxpy_efficiency is not False:
         from .graxpy_efficiency import export_efficiencies
 
         corrections = export_efficiencies(
             rml_filename,
+            required=graxpy_efficiency is True,
+            user_efficiency=efficiency,
+            **({"overrides": overrides[0]} if overrides else {}),
             fourier_orders=graxpy_fourier_orders,
             x_resolution_nm=graxpy_x_resolution_nm,
             z_resolution_nm=graxpy_z_resolution_nm,
         )
-    api = RayXAPI()
+    elif overrides:
+        from .graxpy_efficiency import grating_corrections
+
+        corrections = grating_corrections(rml_filename, overrides[0], efficiency)
+    api = RayXAPI(seed=seed, prepared=preparation == "ray-ui")
     try:
         api.load(rml_filename)
         api.trace()
+        point = (
+            _point_analysis(rml_filename, undulator_table, efficiency)
+            if raypyng_analysis and exports
+            else None
+        )
         for export_params in exports:
-            api.export(*export_params, timeout=60)
-        if raypyng_analysis and exports:
-            point = _point_analysis(rml_filename, undulator_table, efficiency)
-            for export_params in exports:
-                point.analyze(export_params, corrections, remove_rawrays)
+            if point is not None and remove_rawrays:
+                element = export_params[0]
+                frame = api.outgoing(element)
+                frame.columns = [column.removeprefix(f"{element}_") for column in frame.columns]
+                point.analyze(
+                    export_params, corrections, remove_rawrays, frame.to_records(index=False)
+                )
+            else:
+                api.export(*export_params, timeout=60)
+                if point is not None:
+                    point.analyze(export_params, corrections, remove_rawrays)
+        if point is not None:
             point.publish(exports)
     except Exception as e:
         print(f"ERROR! Got exception while processing {rml_filename}: {e}", flush=True)
@@ -2554,10 +2710,11 @@ def run_rml_func(parameters):
         remove_rawrays,
         undulator_table,
         efficiency,
-        graxpy_efficiency,
-        graxpy_fourier_orders,
-        graxpy_x_resolution_nm,
-        graxpy_z_resolution_nm,
+        _graxpy_efficiency,
+        _graxpy_fourier_orders,
+        _graxpy_x_resolution_nm,
+        _graxpy_z_resolution_nm,
+        *overrides,
     ), exports = parameters
     worker = _rayui_worker or _RayUIWorker(1)
     try:
@@ -2575,15 +2732,10 @@ def run_rml_func(parameters):
         if api.save(rml_filename) is False:
             raise RuntimeError(f"Ray-UI save failed for {rml_filename}")
         corrections = {}
-        if graxpy_efficiency:
-            from .graxpy_efficiency import export_efficiencies
+        if overrides:
+            from .graxpy_efficiency import grating_corrections
 
-            corrections = export_efficiencies(
-                rml_filename,
-                fourier_orders=graxpy_fourier_orders,
-                x_resolution_nm=graxpy_x_resolution_nm,
-                z_resolution_nm=graxpy_z_resolution_nm,
-            )
+            corrections = grating_corrections(rml_filename, overrides[0], efficiency)
         stream = probe_streaming and api._has_rawdata
         if not stream:
             for export_params in exports:
