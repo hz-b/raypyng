@@ -45,19 +45,18 @@ def summaries(rayui_path, tmp_path_factory):
     return results
 
 
-# Counts share the same ray population. Widths depend on histogram binning
-# and are checked against a 5% agreement target. Keep each metric visible.
+# Allow for decimal serialization of native rays and histogram scalars.
 @pytest.mark.parametrize("stage", STAGES)
 @pytest.mark.parametrize(
     ("metric", "native_field", "rel_tol"),
     [
         ("NumberRaysSurvived", "outgoing_NO", 0),
         ("PercentageRaysSurvived", "outgoing_R", 1e-6),
-        ("Bandwidth", "energyH_width", 0.05),
-        ("HorizontalFocusFWHM", "intensityH_width_X", 0.05),
-        ("VerticalFocusFWHM", "intensityH_width_Y", 0.05),
-        ("HorizontalDivergenceFWHM", "phi_width", 0.05),
-        ("VerticalDivergenceFWHM", "psi_width", 0.05),
+        ("Bandwidth", "energyH_width", 1e-6),
+        ("HorizontalFocusFWHM", "intensityH_width_X", 1e-6),
+        ("VerticalFocusFWHM", "intensityH_width_Y", 1e-6),
+        ("HorizontalDivergenceFWHM", "phi_width", 1e-6),
+        ("VerticalDivergenceFWHM", "psi_width", 1e-6),
     ],
 )
 def test_scalar_parity(summaries, stage, metric, native_field, rel_tol):
