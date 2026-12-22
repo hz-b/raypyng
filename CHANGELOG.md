@@ -12,10 +12,13 @@ All notable changes to this project will be documented in this file.
 ### Earlier changes in the 2.0 alpha series
 
 ### Added
-- RML 2.0 files written by the current RAY-UI development version can be read, edited and written. The same code reads RML 1.x files; there is no version switch.
+- Read and edit [RML 2.0.0 beamlines and components](docs/tutorial_manipulate.rst) while retaining support for RML 1.x and draft 2.0 files.
   - Parameters are found both as direct `<param>` children and inside the chapters `placement`, `opticalSurfaceProperties` and `opticalSourceProperties`. An ID in two places raises `AmbiguousParameterError`.
   - `<group>` elements are parsed as `GroupElement`. `beamline.objects()` returns all objects in trace order (depth-first through groups); `beamline.<name>` also finds objects inside groups.
   - `numberRays` is read from `<lab><tracing>` when present. A source's `numberRays` is an alias for this central value, as in RAY-UI. `RMLFile.number_rays()`, `RMLFile.sources()` and `RMLFile.version` were added.
+  - Access typed source and optical parameters with `ModelElement.parameter(path)` and select a surface with `surface(id)`. Standalone components are available through `RMLFile.component`.
+  - Set the ray count with `set_number_rays()`. RML 2.0.0 tracing checks run on read, before serialization and on demand with `validate_tracing()`. They accept an optional `sourceRef`.
+- Added five RML 2.0.0 fixtures and an [SX700 regression test](tests/test.md#sx700-roundtrip) that checks analysis results and outgoing rays across a roundtrip.
 
 ### Changed
 

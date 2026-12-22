@@ -16,7 +16,7 @@ uv run --python 3.12 pytest tests/unit
 uv run --python 3.12 pytest -m "not requires_ray_ui"
 uv run --python 3.12 pytest tests/smoke
 uv run --python 3.12 pytest tests/platform
-uv run --python 3.12 pytest tests/functional --stable-ray-path /path/to/RAY-UI --dev-ray-path /path/to/RAY-UI-dev
+uv run --python 3.12 pytest tests/functional/test_version_regression.py --stable-ray-path /path/to/RAY-UI --dev-ray-path /path/to/RAY-UI-dev
 ```
 
 ## What Each File Checks
@@ -30,6 +30,7 @@ uv run --python 3.12 pytest tests/functional --stable-ray-path /path/to/RAY-UI -
 - `tests/unit/test_postprocess_unit.py`: validates post-processing helpers for intensity, percentage, flux, and FWHM calculations.
 - `tests/unit/test_rayui_recap.py`: rebuilds recap CSVs from saved RAY-UI output folders and checks missing-file errors.
 - `tests/unit/test_recipes.py`: checks recipe helpers switch exports and reflectivity settings correctly.
+- `tests/unit/test_rml2_format.py` covers groups, chapters, tracing, typed models, components and XML roundtrips without RAY-UI.
 - `tests/unit/test_rml_xmltools.py`: parses and serializes RML XML and sanitizes element attributes.
 - `tests/unit/test_runner_api.py`: exercises runner/API command quoting, process control, and transcript handling.
 - `tests/unit/test_simulate_eta.py`: verifies ETA estimates and progress updates from scan metadata.
@@ -55,6 +56,30 @@ uv run --python 3.12 pytest tests/functional --stable-ray-path /path/to/RAY-UI -
 
 - `tests/functional/test_version_regression.py`: compares stable vs dev RAY-UI runs and checks detector metrics and outputs.
 - For version-regression runs, the base tolerance can be changed with `--tolerance`, and the metric multipliers plus `numberRays` can be adjusted directly in `tests/functional/test_version_regression.py`.
+
+#### SX700 roundtrip
+
+From the repository root, run the test with one RML 2.0.0-capable RAY-UI
+installation. On macOS, point `RAYUI_PATH` at the directory containing
+`Ray-UI.app`. Omit the variable to use automatic discovery.
+
+```bash
+RAYUI_PATH=/path/to/installation uv run --python 3.12 pytest tests/functional/test_sx700_roundtrip.py -v -rs
+```
+
+The test skips when RAY-UI is missing. It uses the `requires_ray_ui` marker.
+An installed build must support `RawRaysOutgoing` and reproducible tracing.
+
+The test traces 20,000 rays in three fresh processes using the original
+[sample](data/rml/rml200/sx700-canonical.rml), a copy rewritten by raypyng
+and the original again. At all six elements it compares scalar results
+as sorted strings and all 15 outgoing ray fields bit for bit in ray order.
+The cross-version `--tolerance` option has no effect here.
+
+An `original repeatability` failure means the two original runs differ.
+Check reproducibility before investigating serialization. An
+`RML 2.0.0 roundtrip` failure means the rewritten file produced different
+results after the control runs agreed.
 
 ### Manual tests
 

@@ -106,6 +106,18 @@ ObjectElement
    :members:
    :inherited-members:
 
+GroupElement
+----------------
+.. autoclass:: raypyng.rml.GroupElement
+   :members:
+
+ModelElement
+----------------
+.. autoclass:: raypyng.rml.ModelElement
+   :members:
+
+.. autoexception:: raypyng.rml.AmbiguousParameterError
+
 ParamElement
 ----------------
 .. autoclass:: raypyng.rml.ParamElement

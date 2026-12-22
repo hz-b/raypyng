@@ -81,10 +81,18 @@ def test_parameters_are_found_in_chapters():
 
 def test_paths_skip_chapters_and_groups():
     beamline = RMLFile(str(RML2)).beamline
-    assert beamline.Toroid.grazingIncAngle.get_full_path() == "lab.beamline.Toroid.grazingIncAngle"
+    assert (
+        beamline.Toroid.grazingIncAngle.get_full_path()
+        == "lab.beamline.Toroid.grazingIncAngle"
+    )
     mirror = beamline.PlaneMirror
-    assert mirror.grazingIncAngle.get_full_path() == "lab.beamline.PlaneMirror.grazingIncAngle"
-    assert beamline.PGM.anchorPosition.get_full_path() == "lab.beamline.PGM.anchorPosition"
+    assert (
+        mirror.grazingIncAngle.get_full_path()
+        == "lab.beamline.PlaneMirror.grazingIncAngle"
+    )
+    assert (
+        beamline.PGM.anchorPosition.get_full_path() == "lab.beamline.PGM.anchorPosition"
+    )
 
 
 def test_group_members_and_own_parameters():
@@ -195,3 +203,126 @@ def test_simulate_param_files_use_flat_names(tmp_path):
         "input_param_PlaneGrating_lineDensity.dat",
         "input_param_tracing_numberRays.dat",
     ]
+
+
+# Unmodified RAY-UI b882a34c (beamrelativepose/rml200) and rml-format
+# 63ec8cc (bindings/rml-xml/examples) files, kept local for offline CI.
+RML200 = DATA_DIR / "rml200"
+
+
+@pytest.mark.parametrize(
+    "filename",
+    [
+        "sx700-canonical.rml",
+        "source-point.rml",
+        "source-dipole.rml",
+        "optical-vls-grating.rml",
+        "optical-lens-component.rml",
+    ],
+)
+def test_real_200_roundtrip(filename, tmp_path):
+    source = RML200 / filename
+    rml = RMLFile(source)
+    assert rml.version == "2.0.0"
+    out = tmp_path / filename
+    rml.write(out)
+    assert _canonical(ET.parse(source).getroot()) == _canonical(
+        ET.fromstring(RMLFile(out).xml())
+    )
+
+
+def test_sx700_edits(tmp_path):
+    source = RML200 / "sx700-canonical.rml"
+    rml = RMLFile(source)
+    expected = ET.parse(source).getroot()
+    b = rml.beamline
+    assert b.PGM.PlaneGrating is b.PlaneGrating
+    assert b.Dipole.numberRays is rml.number_rays()
+    for param, value in [
+        (b.Dipole.photonEnergy, "120"),
+        (b.Toroid.grazingIncAngle, "5"),
+        (b.PGM.anchorAzimuth, "170"),
+        (b.PGM.PlaneGrating.lineDensity, "1100"),
+    ]:
+        param.cdata = value
+        expected.find(f".//param[@id='{param['id']}']").text = value
+    rml.set_number_rays(6789)
+    expected.find("tracing/param").text = "6789"
+    out = tmp_path / source.name
+    rml.write(out)
+    assert _canonical(ET.fromstring(RMLFile(out).xml())) == _canonical(expected)
+
+
+@pytest.mark.parametrize(
+    "name,ref", [("source-point", "synthetic-point"), ("source-dipole", "dipole")]
+)
+def test_typed_source(name, ref):
+    rml = RMLFile(RML200 / (name + ".rml"))
+    assert rml.sources() == rml.beamline.objects()
+    assert rml.sources()[0].numberRays is rml.number_rays()
+    assert rml.tracing.sourceRef.cdata == ref
+
+
+@pytest.mark.parametrize(
+    "name,model,path",
+    [
+        ("source-dipole", "sourceModel", "emission/spectralSelection/photonEnergy"),
+        ("optical-vls-grating", "opticalModel", "design/designEnergy"),
+    ],
+)
+def test_model_edit(name, model, path, tmp_path):
+    def parameter(doc):
+        return getattr(doc.beamline.objects()[0], model).parameter(path)
+
+    rml = RMLFile(RML200 / (name + ".rml"))
+    parameter(rml).cdata = "345"
+    out = tmp_path / "edit.rml"
+    rml.write(out)
+    assert parameter(RMLFile(out)).cdata == "345"
+
+
+def test_component_surfaces(tmp_path):
+    rml = RMLFile(RML200 / "optical-lens-component.rml")
+    assert rml.beamline is None and rml.number_rays() is None
+    model = rml.component.objects()[0].opticalModel
+    with pytest.raises(AmbiguousParameterError):
+        model.parameter("geometry/opticalSurface/radius")
+    # Change only the spelling: the design fixes both radii.
+    model.surface("exit").parameter("radius").cdata = "50.0"
+    out = tmp_path / "lens.rml"
+    rml.write(out)
+    model = RMLFile(out).component.objects()[0].opticalModel
+    assert model.surface("entrance").parameter("radius").cdata == "50"
+    assert model.surface("exit").parameter("radius").cdata == "50.0"
+
+
+@pytest.mark.parametrize("bad", ["-1", "1.5", "2147483648", "NaN", "inf", "abc"])
+def test_bad_count_preserves_file(bad, tmp_path):
+    rml = RMLFile(RML200 / "source-point.rml")
+    out = tmp_path / "source.rml"
+    rml.write(out)
+    before = out.read_bytes()
+    rml.number_rays().cdata = bad
+    with pytest.raises(ValueError, match="numberRays"):
+        rml.write(out)
+    assert out.read_bytes() == before
+
+
+def test_count_limits_and_legacy():
+    for source in [RML1, RML200 / "source-point.rml"]:
+        rml = RMLFile(source)
+        for count in (0, 2147483647):
+            rml.set_number_rays(count)
+            assert rml.number_rays().cdata == str(count)
+        with pytest.raises(ValueError):
+            rml.set_number_rays(-1)
+
+
+@pytest.mark.parametrize("field", ["numberRays", "unknown"])
+def test_invalid_tracing_read(field, tmp_path):
+    path = tmp_path / "invalid.rml"
+    path.write_text(
+        (RML200 / "source-point.rml").read_text().replace("sourceRef", field)
+    )
+    with pytest.raises(ValueError, match="tracing"):
+        RMLFile(path)
