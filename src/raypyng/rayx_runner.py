@@ -1,4 +1,8 @@
 import os
+import secrets
+import shutil
+import tempfile
+import xml.etree.ElementTree as ET
 
 import numpy as np
 import pandas as pd
@@ -30,11 +34,14 @@ def _rayui_update_rml(rml_path, ray_path=None, hide=False):
     The source's numberRays is temporarily forced to 1 to keep the trace fast,
     then restored to its original value after the save.
     """
+    from .crystal import resolve_straight_crystal_pair
     from .rml import RMLFile
     from .runner import RayUIAPI, RayUIRunner
 
     # Temporarily force numberRays=1 so the pre-update trace is near-instant
     rml = RMLFile(rml_path)
+    reference = rml
+    prepared = False
     original_nrays = None
     for oe in rml.beamline.objects():
         if hasattr(oe, "numberRays"):
@@ -46,27 +53,33 @@ def _rayui_update_rml(rml_path, ray_path=None, hide=False):
             break
     rml.write(rml_path)
 
-    runner = RayUIRunner(ray_path=ray_path, hide=hide)
+    runner = None
     try:
+        runner = RayUIRunner(ray_path=ray_path, hide=hide)
         runner.run()
         api = RayUIAPI(runner)
         api.load(rml_path)
         api.trace(analyze=False)
-        api.save(rml_path)
+        prepared = api.save(rml_path) is not False
     finally:
-        runner.kill()
+        try:
+            if runner is not None:
+                runner.kill()
+        finally:
+            # Restore the requested ray count even when preparation fails. A
+            # retry must never silently become a one-ray simulation.
+            if original_nrays is not None or prepared:
+                rml = RMLFile(rml_path)
+                for oe in rml.beamline.objects():
+                    if original_nrays is not None and hasattr(oe, "numberRays"):
+                        oe.numberRays.cdata = str(original_nrays)
+                        break
+                if prepared:
+                    resolve_straight_crystal_pair(rml, reference)
+                rml.write(rml_path)
 
-    # Restore the original numberRays so rayx traces the intended ray count
-    if original_nrays is not None:
-        rml = RMLFile(rml_path)
-        for oe in rml.beamline.objects():
-            if hasattr(oe, "numberRays"):
-                oe.numberRays.cdata = str(original_nrays)
-                break
-        rml.write(rml_path)
 
-
-def _patch_source_params(rml_path):
+def _patch_source_params(rml_path, preserve_flux=False):
     """Patch per-simulation RML source parameters that rayx mis-handles.
 
     Two fixes applied to the first source element found:
@@ -78,10 +91,7 @@ def _patch_source_params(rml_path):
     2. energySpread — rayx ignores energySpreadUnit and treats the field as an
        absolute eV value.  When the unit is "%", we convert the percentage to an
        absolute eV spread so rayx generates the correct energy bandwidth.
-       energySpreadUnit comment is changed to "eV" so that postprocessing's
-       extract_bw_from_source returns NaN (rather than a nonsense value) for the
-       secondary FluxPerMilPerBw* metrics; the primary Bandwidth column is always
-       computed from the actual ray EN FWHM and is unaffected.
+       The energySpreadUnit comment records the new unit for downstream analysis.
     """
     from raypyng.dipole_flux import Dipole as DipoleFlux
     from raypyng.rml import RMLFile
@@ -98,7 +108,7 @@ def _patch_source_params(rml_path):
             break
 
         # Fix 1: photonFlux for Dipole sources
-        if hasattr(oe, "bendingRadius"):
+        if not preserve_flux and hasattr(oe, "bendingRadius"):
             try:
                 E_GeV = float(oe.electronEnergy.cdata)
                 R_m = float(oe.bendingRadius.cdata)
@@ -122,6 +132,7 @@ def _patch_source_params(rml_path):
                 spread_pct = float(oe.energySpread.cdata)
                 spread_abs = photon_energy_eV * spread_pct / 100.0
                 oe.energySpread.cdata = f"{spread_abs:.6g}"
+                oe.energySpreadUnit.cdata = "0"
                 oe.energySpreadUnit._attributes["comment"] = "eV"
                 modified = True
         except (AttributeError, ValueError):
@@ -133,35 +144,107 @@ def _patch_source_params(rml_path):
         rml.write(rml_path)
 
 
+def _separate_crystal_monitors(rml_path):
+    """Split coincident bundle planes into diagnostic prefixes of the trace."""
+    tree = ET.parse(rml_path)
+    beamline = tree.find(".//beamline")
+    if beamline is None:
+        return {}
+    elements = list(beamline)
+    monitors = {}
+    for bundle, crystal in zip(elements, elements[1:], strict=False):
+        if bundle.get("type") != "ImagePlaneBundle" or crystal.get("type") != "Crystal":
+            continue
+        bundle_center, crystal_center = [
+            [float(el.findtext(f"param[@id='worldPosition']/{axis}", "nan")) for axis in "xyz"]
+            for el in (bundle, crystal)
+        ]
+        if not np.allclose(bundle_center, crystal_center, atol=0.01, rtol=0):
+            continue
+
+        # A bundle at the crystal center may be downstream of the tilted
+        # crystal for part of the footprint. Its sample must not advance
+        # the physical path to the monitor before testing that collision.
+        remaining = list(beamline)
+        following = remaining[remaining.index(bundle) + 1 :]
+        for el in following:
+            beamline.remove(el)
+        monitors[bundle.get("name")] = ET.tostring(tree.getroot(), encoding="utf-8")
+        beamline.remove(bundle)
+        beamline.extend(following)
+    if monitors:
+        tree.write(rml_path, encoding="utf-8", xml_declaration=True)
+    return monitors
+
+
 class RayXAPI:
     """Thin wrapper around rayx that mirrors the RayUIAPI load/trace/export interface."""
 
-    def __init__(self):
+    def __init__(self, seed=None, prepared=False):
+        self.prepared = prepared
+        self.seed = seed
         self._beamline = None
         self._rays_df = None
+        self._xy_elements = set()
+        self._monitor_prefixes = {}
+        self._monitor_exports = {}
+        self._trace_seed = seed
 
     def load(self, rml_path):
         rayx = _require_rayx()
-        _patch_source_params(rml_path)
-        self._beamline = rayx.import_beamline(rml_path)
+        # Keep the canonical RML and analysis metadata in their original units.
+        # A sibling file preserves relative references to source/material data.
+        self._rml_directory = os.path.dirname(os.path.abspath(rml_path))
+        with tempfile.NamedTemporaryFile(dir=self._rml_directory, suffix=".rml") as patched:
+            shutil.copyfile(rml_path, patched.name)
+            _patch_source_params(patched.name, preserve_flux=self.prepared)
+            self._monitor_prefixes = _separate_crystal_monitors(patched.name)
+            self._set_beamline(rayx.import_beamline(patched.name), rayx)
         self._rays_df = None
+        self._monitor_exports.clear()
+
+    def _set_beamline(self, beamline, rayx):
+        self._beamline = beamline
+        self._xy_elements = {
+            element.name
+            for element in self._beamline.elements
+            if element.designPlane == rayx.DesignPlane.XY
+        }
 
     def trace(self):
         rayx = _require_rayx()
-        rays = self._beamline.trace()
+        self._monitor_exports.clear()
+        self._trace_seed = self.seed
+        if self._monitor_prefixes and self._trace_seed is None:
+            self._trace_seed = secrets.randbits(32)
+        rays = self._beamline.trace(
+            sequential=True, seed=self._trace_seed, device_type=rayx.DeviceType.Cpu
+        )
         self._rays_df = rayx.rays_to_df(rays)
 
-    def export(self, element_name, export_type, export_path, data_prefix):
-        """Export ray data for one element in the tab-delimited format that PostProcess expects.
+    def _monitor_outgoing(self, element_name):
+        if self._rays_df is None:
+            raise RuntimeError("Run the Rayx trace before exporting its monitor")
+        if element_name not in self._monitor_exports:
+            rayx = _require_rayx()
+            monitor = RayXAPI(seed=self._trace_seed, prepared=self.prepared)
+            with tempfile.NamedTemporaryFile(dir=self._rml_directory, suffix=".rml") as rml:
+                rml.write(self._monitor_prefixes[element_name])
+                rml.flush()
+                monitor._set_beamline(rayx.import_beamline(rml.name), rayx)
+            monitor.trace()
+            self._monitor_exports[element_name] = monitor.outgoing(element_name)
+        return self._monitor_exports[element_name].copy()
 
-        Writes:  {export_path}/{data_prefix}{element_name}-{export_type}.csv
-        Format:  1 comment line, 1 header line, then tab-delimited data rows.
-        Columns: {element}_OX  _OY  _EN  _DX  _DY  _DZ  (matches RAY-UI RawRays convention).
-        """
+    def outgoing(self, element_name, export_type="RawRaysOutgoing"):
+        """Return outgoing rays with RayPyNG field names and intensity weights."""
         if export_type != "RawRaysOutgoing":
             raise NotImplementedError(
                 f"RAYX engine only supports RawRaysOutgoing; '{export_type}' is not implemented."
             )
+
+        if element_name in self._monitor_prefixes:
+            return self._monitor_outgoing(element_name)
 
         name_to_idx = {s.name: i for i, s in enumerate(self._beamline.sources)}
         name_to_idx.update(
@@ -178,32 +261,19 @@ class RayXAPI:
 
         idx = name_to_idx[element_name]
 
-        # Select rays that hit the target element AND every preceding element
-        # (object_id 0 … idx-1). rayx does not trace elements sequentially; a
-        # ray that scattered off a surface can reach the detector without going
-        # through the full optical path. Using the shared path_id we intersect
-        # the sets of ray identifiers at each element in the chain, keeping only
-        # rays that made it through every step.
-        surviving = set(self._rays_df.loc[self._rays_df["object_id"] == idx, "path_id"])
-        for preceding in range(idx):
-            surviving &= set(self._rays_df.loc[self._rays_df["object_id"] == preceding, "path_id"])
-
-        mask = (self._rays_df["object_id"] == idx) & (self._rays_df["path_id"].isin(surviving))
-        # Keep only the last event per path_id at this element (the outgoing ray).
-        # Elements like the Toroid can generate multiple bounce records per ray;
-        # the highest path_event_id is the final outgoing state.
-        # Then drop rays absorbed by an aperture (event_type == 4); those are
-        # blocked and should not count as outgoing.
-        df = self._rays_df[mask]
-        df = df.loc[df.groupby("path_id")["path_event_id"].idxmax()]
-        df = df[df["event_type"] != 4]
+        # Sequential tracing records one ordered optical path. Only emitted and
+        # successfully propagated events represent outgoing rays.
+        valid = 1 if idx < len(self._beamline.sources) else 2
+        df = self._rays_df[self._rays_df["object_id"] == idx]
+        df = df.sort_values("path_event_id").drop_duplicates("path_id", keep="last")
+        df = df[df["event_type"] == valid]
 
         # Compute per-ray |E|² intensity weight, normalised so that summing the
         # weights gives a number on the same scale as source_n_rays.  This lets
         # PostProcess use the existing NumberRaysSurvived / source_n_rays formula
         # while correctly accounting for rayx's complex electric-field amplitudes
         # (mirror Fresnel losses, partial grating diffraction, etc.).
-        src = self._rays_df[self._rays_df["object_id"] == 0]
+        src = self._rays_df[(self._rays_df["object_id"] == 0) & (self._rays_df["event_type"] == 1)]
         src = src.loc[src.groupby("path_id")["path_event_id"].idxmax()]
         source_e2 = (
             np.abs(src["electric_field_x"]) ** 2
@@ -216,20 +286,33 @@ class RayXAPI:
             + np.abs(df["electric_field_y"]) ** 2
             + np.abs(df["electric_field_z"]) ** 2
         )
-        weights = ray_e2 / source_e2 * source_n
+        weights = ray_e2 * (source_n / source_e2 if source_e2 > 0 else 0.0)
 
+        # RayX compiles XY design planes into its internal XZ surface plane.
+        # Undo the engine's self-inverse Y/Z permutation for both vectors.
+        # XZ mirrors/gratings and emitted source rays already use design axes.
+        vertical, longitudinal = ("z", "y") if element_name in self._xy_elements else ("y", "z")
         out = pd.DataFrame(
             {
+                # RN identifies a path within this trace, independent of row
+                # order and whether it reaches any subsequent element.
+                f"{element_name}_RN": df["path_id"].values,
+                f"{element_name}_PathEventID": df["path_event_id"].values,
+                f"{element_name}_EventType": df["event_type"].values,
                 f"{element_name}_OX": df["position_x"].values,
-                f"{element_name}_OY": df["position_y"].values,
+                f"{element_name}_OY": df[f"position_{vertical}"].values,
                 f"{element_name}_EN": df["energy"].values,
                 f"{element_name}_DX": df["direction_x"].values,
-                f"{element_name}_DY": df["direction_y"].values,
-                f"{element_name}_DZ": df["direction_z"].values,
+                f"{element_name}_DY": df[f"direction_{vertical}"].values,
+                f"{element_name}_DZ": df[f"direction_{longitudinal}"].values,
                 f"{element_name}_W": weights.values,
             }
         )
 
+        return out
+
+    def export(self, element_name, export_type, export_path, data_prefix, timeout=None):
+        out = self.outgoing(element_name, export_type)
         filename = os.path.join(export_path, f"{data_prefix}{element_name}-{export_type}.csv")
         with open(filename, "w") as f:
             f.write("# rayx export\n")

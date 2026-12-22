@@ -1,0 +1,155 @@
+{
+  "energy_range_eV": [
+    300,
+    2200
+  ],
+  "rp_step_eV": 100,
+  "flux_step_eV": 10,
+  "rays_per_energy": 500000,
+  "repeats": 1,
+  "exit_slit_um": 30,
+  "source_bandwidth_percent": 0.1,
+  "focus_verification": {
+    "passed": true,
+    "results": [
+      {
+        "mode": "horizontal",
+        "waist_offset_mm": 0.4493812444618258,
+        "rms_um": 8.666687618714276,
+        "waist_rms_um": 8.666671467567593,
+        "covariance": -6.22975766199231e-10,
+        "slope_variance": 1.3862967666692455e-09,
+        "monte_carlo_se_mm": 0.675542652344498,
+        "tolerance_mm": 2.0266279570334937,
+        "passed": true
+      },
+      {
+        "mode": "vertical",
+        "waist_offset_mm": -0.35093339405552093,
+        "rms_um": 5.861823808536113,
+        "waist_rms_um": 5.8618115335939605,
+        "covariance": 4.1006911304752304e-10,
+        "slope_variance": 1.1685098083958527e-09,
+        "monte_carlo_se_mm": 0.5364609414462628,
+        "tolerance_mm": 1.6093828243387884,
+        "passed": true
+      }
+    ]
+  },
+  "tuning": {
+    "horizontal": {
+      "original_vlsParameter1": 0.0001499413782607953,
+      "updated_vlsParameter1": 0.00014974776621674824,
+      "relative_change": -0.0012912515964093561,
+      "design_energy_eV": 1000
+    },
+    "vertical": {
+      "original_vlsParameter1": 0.0001499413782607953,
+      "updated_vlsParameter1": 0.00014983741901779596,
+      "relative_change": -0.000693332582407816,
+      "design_energy_eV": 1000
+    }
+  },
+  "resolving_power": {
+    "horizontal": {
+      "minimum_rp": 4106.975111435237,
+      "minimum_at_eV": 2200.0,
+      "all_sampled_energies_above_5000": false,
+      "samples_below_or_equal_5000": [
+        {
+          "energy_eV": 1500.0,
+          "resolving_power": 4994.783462870045
+        },
+        {
+          "energy_eV": 1600.0,
+          "resolving_power": 4892.485042670876
+        },
+        {
+          "energy_eV": 1700.0,
+          "resolving_power": 4837.668681082081
+        },
+        {
+          "energy_eV": 1800.0,
+          "resolving_power": 4569.160934595274
+        },
+        {
+          "energy_eV": 1900.0,
+          "resolving_power": 4528.373192821614
+        },
+        {
+          "energy_eV": 2000.0,
+          "resolving_power": 4517.3727447147
+        },
+        {
+          "energy_eV": 2100.0,
+          "resolving_power": 4311.32682778961
+        },
+        {
+          "energy_eV": 2200.0,
+          "resolving_power": 4106.975111435237
+        }
+      ]
+    },
+    "vertical": {
+      "minimum_rp": 4287.350255989425,
+      "minimum_at_eV": 2200.0,
+      "all_sampled_energies_above_5000": false,
+      "samples_below_or_equal_5000": [
+        {
+          "energy_eV": 1700.0,
+          "resolving_power": 4923.964387892804
+        },
+        {
+          "energy_eV": 1800.0,
+          "resolving_power": 4766.103056031768
+        },
+        {
+          "energy_eV": 1900.0,
+          "resolving_power": 4788.53571267147
+        },
+        {
+          "energy_eV": 2000.0,
+          "resolving_power": 4498.82105592647
+        },
+        {
+          "energy_eV": 2100.0,
+          "resolving_power": 4447.109951791662
+        },
+        {
+          "energy_eV": 2200.0,
+          "resolving_power": 4287.350255989425
+        }
+      ]
+    }
+  },
+  "flux_statistics": {
+    "horizontal": {
+      "minimum_surviving_rays": 101.0,
+      "minimum_at_eV": 2110.0,
+      "approximate_relative_counting_error_at_minimum": 0.09950371902099892
+    },
+    "vertical": {
+      "minimum_surviving_rays": 2.0,
+      "minimum_at_eV": 2120.0,
+      "approximate_relative_counting_error_at_minimum": 0.7071067811865475
+    }
+  },
+  "flux_gaps": {
+    "horizontal": {
+      "energy_eV": [
+        2120.0
+      ],
+      "note": "Present also in original flux export; retained as invalid-data gaps, not filled or counted as valid flux."
+    },
+    "vertical": {
+      "energy_eV": [],
+      "note": "Present also in original flux export; retained as invalid-data gaps, not filled or counted as valid flux."
+    }
+  },
+  "exports": [
+    "RAYPy_Simulation_vls_refocused_horizontal_rp/DetectorAtFocus_RawRaysOutgoing.csv",
+    "RAYPy_Simulation_vls_refocused_horizontal_flux/DetectorAtFocus_RawRaysOutgoing.csv",
+    "RAYPy_Simulation_vls_refocused_vertical_rp/DetectorAtFocus_RawRaysOutgoing.csv",
+    "RAYPy_Simulation_vls_refocused_vertical_flux/DetectorAtFocus_RawRaysOutgoing.csv"
+  ]
+}

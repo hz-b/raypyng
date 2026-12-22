@@ -782,8 +782,10 @@ class RayUIAPI:
         else:
             raise RayPyError("Got unsupported reply from ray while waiting for command IO")
 
-    def _cmd_collect(self, cmd: str, payload: str = None, /, cbNewLine=None):
-        response = self._read_command_response(cmd, payload=payload, cbNewLine=cbNewLine)
+    def _cmd_collect(self, cmd: str, payload: str = None, /, cbNewLine=None, timeout=None):
+        response = self._read_command_response(
+            cmd, payload=payload, cbNewLine=cbNewLine, timeout=timeout
+        )
         if response["status"] != "success":
             raise RayPyError(
                 f"RAY-UI command '{cmd}' failed: " + (response["terminal"] or "unknown failure")
@@ -866,6 +868,8 @@ class RayUIAPI:
             poll_timeout = self._read_wait_delay if timeout is not None else None
             line = self._runner._readline_with_timeout(timeout=poll_timeout)
             if line is None:
+                if getattr(self._runner, "_stdout_eof", False) is True:
+                    raise RayPyError(f"Ray-UI closed stdout before completing {cmd!r}")
                 if timeout is None:
                     continue
                 timecnt += self._read_wait_delay
@@ -944,6 +948,12 @@ class RayUIAPI:
 
     @staticmethod
     def _parse_status_line(cmd, line):
+        if cmd == "looper":
+            for action in ("validate", "load", "run"):
+                if line == f"looper {action} success":
+                    return "success"
+                if line.startswith(f"looper {action} failed"):
+                    return "failed"
         if line == f"{cmd} success":
             return "success"
         if line == f"{cmd} failed" or line.startswith(f"{cmd} failed"):

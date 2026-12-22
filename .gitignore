@@ -67,3 +67,6 @@ examples/runner_demo/test_export*.csv
 
 # Scratch output from tests/manual_tests/heavy_multiprocessing_repro.py
 tests/manual_tests/.heavy_repro/
+
+# Independent RayX checkout
+/rayx-python/

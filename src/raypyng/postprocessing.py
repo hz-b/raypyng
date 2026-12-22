@@ -27,6 +27,20 @@ def _write_summary_json(path, data):
         staged_path.unlink(missing_ok=True)
 
 
+def _read_rayui_export(path):
+    """Read tabular exports with either a legacy header or a header and units row."""
+    with open(path, encoding="utf-8-sig", newline="") as stream:
+        stream.readline()  # sep= hint
+        stream.readline()
+        first_row = stream.readline().rstrip("\r\n").split("\t")
+        units = {"#", "mm", "eV", "°", "ph/s", "%", "rad"}
+        has_units = any(field.strip() in units for field in first_row)
+        stream.seek(0)
+        data = pd.read_csv(stream, sep="\t", skiprows=[0, 2] if has_units else [0])
+    data.columns = [col.lstrip("#").strip() for col in data.columns]
+    return data.loc[:, ~data.columns.str.startswith("Unnamed")]
+
+
 class RayProperties:
     def __init__(self, input=None, filename=None, undulator_table=None):
         base_columns = [
@@ -92,7 +106,8 @@ class PostProcess:
     It works only if the exported data are RawRaysOutgoing
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, engine="ray-ui") -> None:
+        self.engine = engine
 
         self.format_saved_files = ".dat"
         self.axuv_diode = AXUVDiode()
@@ -139,18 +154,10 @@ class PostProcess:
         sim_index = filename.split("_", 1)[0]
         return int(sim_index) if sim_index.isdigit() else None
 
-    def _extract_fwhm(self, rays: np.array):
-        """Calculate the fwhm of the rays.
-
-        If less than 100 rays are passed check what is the standard deviation of the array.
-        Else, make a histogram and locate the half-maximum crossings with np.where.
-
-        Args:
-            rays (np:array): the energy of the x-rays
-
-        Returns:
-            float: fwhm
-        """
+    def _extract_rayx_fwhm(self, rays: np.ndarray, weights: np.ndarray | None = None):
+        """Calculate the histogram FWHM of ray samples, optionally weighted by intensity."""
+        if weights is not None:
+            return self._extract_weighted_fwhm(rays, weights)
         n = rays.shape[0]
         if n < 100:
             return 2 * np.sqrt(2 * np.log(2)) * np.std(rays)
@@ -168,13 +175,102 @@ class PostProcess:
             fwhm = 2 * np.sqrt(2 * np.log(2)) * np.std(rays)
         return fwhm
 
-    def _extract_divergence_fwhm(self, direction_component: np.array, dz_component: np.array):
-        with np.errstate(divide="ignore", invalid="ignore"):
-            divergence = np.degrees(np.arctan(direction_component / dz_component))
-        divergence = divergence[np.isfinite(divergence)]
-        if divergence.size == 0:
+    def _extract_weighted_fwhm(self, rays, weights):
+        """Measure the FWHM of the intensity spectrum."""
+        weights = np.asarray(weights, dtype=float)
+        if weights.shape != rays.shape or not np.isfinite(weights).all() or (weights < 0).any():
+            raise ValueError("Spectral weights must be finite, nonnegative, and match the rays")
+        positive = weights > 0
+        if not positive.any():
             return np.nan
-        return self._extract_fwhm(divergence)
+        energies = np.asarray(rays)[positive]
+        weights = weights[positive]
+        if np.all(weights == weights[0]):
+            return self._extract_rayx_fwhm(energies)
+
+        weights /= weights.max()
+        total = weights.sum()
+        effective = total**2 / (weights @ weights)
+        if effective >= 100:
+            # Use the central 99.8% of the intensity to set the bin range.
+            # A broad tail of nearly extinguished rays must not set the
+            # bin width for a narrow Bragg or slit-limited peak.
+            order = np.argsort(energies)
+            cdf = np.cumsum(weights[order]) / total
+            lo, hi = np.interp([0.001, 0.999], cdf, energies[order])
+            if hi == lo:
+                return 0.0
+            counts, edges = np.histogram(
+                energies,
+                bins=max(30, int(np.sqrt(effective))),
+                range=(lo, hi),
+                weights=weights,
+            )
+            half = counts.max() / 2
+            above = np.flatnonzero(counts > half)
+            if above.size >= 2:
+                centers = (edges[:-1] + edges[1:]) / 2
+                first, last = above[0], above[-1]
+                lower = (
+                    edges[0]
+                    if first == 0
+                    else np.interp(
+                        half, counts[first - 1 : first + 1], centers[first - 1 : first + 1]
+                    )
+                )
+                upper = (
+                    edges[-1]
+                    if last == counts.size - 1
+                    else np.interp(
+                        half, counts[last : last + 2][::-1], centers[last : last + 2][::-1]
+                    )
+                )
+                return float(upper - lower)
+
+        mean = np.average(energies, weights=weights)
+        sigma = np.sqrt(np.average((energies - mean) ** 2, weights=weights))
+        return 2 * np.sqrt(2 * np.log(2)) * sigma
+
+    def _extract_fwhm(self, rays, weights=None):
+        """Width between the outer half-height crossings on Ray-UI's fixed grid."""
+        rays = np.asarray(rays, dtype=float)
+        if rays.size == 0:
+            return np.nan
+        span = np.ptp(rays)
+        if span == 0:
+            return 0.0
+
+        bins = 101
+        step = span / bins
+        indices = np.minimum(((rays - rays.min()) / step).astype(int), bins - 1)
+        # Accumulate intensity density in the same units as the native histogram.
+        # This also preserves its strict half-height comparison for tied bins.
+        contributions = (
+            np.full(rays.size, 1 / step) if weights is None else np.asarray(weights) / step
+        )
+        density = np.bincount(indices, weights=contributions, minlength=bins)
+        peak = density.max()
+        if peak == 0:
+            return np.nan
+        # The native peak search records maxima followed by a descending bin.
+        # If the only maximum is at the right boundary it retains the first bin.
+        if density[-1] == peak and not np.any((density[:-1] == peak) & (np.diff(density) < 0)):
+            peak = density[0]
+        half = peak / 2
+        above = np.flatnonzero(density > half)
+        first, last = above[[0, -1]]
+        # Native crossing indices use zero as the unassigned left bracket.
+        if first == 1 and above.size > 1:
+            first = above[1]
+        left = 0.0
+        if first >= 2:
+            low, high = density[first - 1 : first + 1]
+            left = first - 1 + ((half - low) / (high - low) if high != low else 0)
+        right = float(bins)
+        if last < bins - 1:
+            high, low = density[last : last + 2]
+            right = last + (high - half) / (high - low)
+        return (right - left) * step
 
     def _extract_intensity(self, rays):
         """Return the effective ray count.
@@ -213,7 +309,7 @@ class PostProcess:
             if hasattr(source, "energySpreadUnit"):
                 if source.energySpreadUnit.comment == "%":
                     bandwidth = energy * bandwidth / 100
-                else:
+                elif source.energySpreadUnit.comment != "eV":
                     bandwidth = np.nan
             else:
                 bandwidth = energy * bandwidth / 100
@@ -328,19 +424,27 @@ class PostProcess:
         required = {f"{exported_element}_{column}" for column in ray_fields}
         if raw_array is None:
             # Skip RAY-UI's separator hint and drop its commented units row.
-            analysis_columns = required | {f"{exported_element}_W"}
+            analysis_columns = required | {
+                f"{exported_element}_W",
+                f"{exported_element}_S0",
+            }
             rays = pd.read_csv(
                 filename,
                 sep="\t",
                 skiprows=1,
                 comment="#",
                 dtype=np.float64,
+                float_precision="round_trip",
                 usecols=lambda col: col in analysis_columns,
             )
         else:
             filename = f"RAY-UI rawdata for {exported_element}/{exported_object}"
             rays = pd.DataFrame(
-                {f"{exported_element}_{column}": raw_array[column] for column in ray_fields}
+                {
+                    f"{exported_element}_{column}": raw_array[column]
+                    for column in (*ray_fields, "W", "S0")
+                    if column in raw_array.dtype.names
+                }
             )
         missing = required.difference(rays.columns)
         if missing:
@@ -367,20 +471,30 @@ class PostProcess:
                 photon_energy=energy,
             )
 
-            bw = self._extract_fwhm(rays[f"{exported_element}_EN"])
+            weights = rays.get(f"{exported_element}_W", rays.get(f"{exported_element}_S0"))
+            energies = rays[f"{exported_element}_EN"]
+            if self.engine == "rayx":
+                bw = self._extract_rayx_fwhm(energies, weights)
+            else:
+                # Native energy histograms weight photon intensity by energy in keV.
+                energy_weights = energies * 0.001
+                if weights is not None:
+                    energy_weights = energy_weights * weights
+                bw = self._extract_fwhm(energies, energy_weights)
             ray_properties.df.loc[0, "Bandwidth"] = bw
             ray_properties.df.loc[0, "HorizontalFocusFWHM"] = self._extract_fwhm(
-                rays[f"{exported_element}_OX"]
+                rays[f"{exported_element}_OX"], weights
             )
             ray_properties.df.loc[0, "VerticalFocusFWHM"] = self._extract_fwhm(
-                rays[f"{exported_element}_OY"]
+                rays[f"{exported_element}_OY"], weights
             )
-            ray_properties.df.loc[0, "HorizontalDivergenceFWHM"] = self._extract_divergence_fwhm(
-                rays[f"{exported_element}_DX"], rays[f"{exported_element}_DZ"]
-            )
-            ray_properties.df.loc[0, "VerticalDivergenceFWHM"] = self._extract_divergence_fwhm(
-                rays[f"{exported_element}_DY"], rays[f"{exported_element}_DZ"]
-            )
+            dx = rays[f"{exported_element}_DX"]
+            dy = rays[f"{exported_element}_DY"]
+            elevation = -np.arcsin(np.clip(dy, -1, 1))
+            phi = np.degrees(np.arcsin(np.clip(dx / np.cos(elevation), -1, 1)))
+            psi = np.degrees(elevation)
+            ray_properties.df.loc[0, "HorizontalDivergenceFWHM"] = self._extract_fwhm(phi, weights)
+            ray_properties.df.loc[0, "VerticalDivergenceFWHM"] = self._extract_fwhm(psi, weights)
             ray_properties.df.loc[0, "HorizontalCenter"] = np.mean(rays[f"{exported_element}_OX"])
             ray_properties.df.loc[0, "VerticalCenter"] = np.mean(rays[f"{exported_element}_OY"])
             if undulator_table is None:
@@ -818,30 +932,17 @@ class PostProcessAnalyzed:
         for n in range(nsimulations):
             try:
                 for r in range(rounds):
-                    temp = np.loadtxt(
-                        folder_name
-                        + "/round_"
-                        + str(r)
-                        + "/"
-                        + str(n)
-                        + "_"
-                        + oe
-                        + "-ScalarBeamProperties.csv",
-                        skiprows=2,
-                    )
-                    flux_percent[n] += temp[25] / rounds
+                    directory = Path(folder_name) / f"round_{r}"
+                    beam = _read_rayui_export(directory / f"{n}_{oe}-ScalarBeamProperties.csv")
+                    percentage = beam.at[0, f"{oe}_outgoing_R"]
+                    flux_percent[n] += percentage / rounds
                     if source == "Dipole":
-                        dipole_abs_flux = np.loadtxt(
-                            folder_name
-                            + "/round_"
-                            + str(r)
-                            + "/"
-                            + str(n)
-                            + "_Dipole-ScalarElementProperties.csv",
-                            skiprows=2,
+                        element = _read_rayui_export(
+                            directory / f"{n}_Dipole-ScalarElementProperties.csv"
                         )
-                        flux[n] += (dipole_abs_flux[12] * temp[25] / 100) / rounds
-                        flux_dipole[n] += dipole_abs_flux[12] / rounds
+                        source_flux = element.at[0, "Dipole_photonFlux"]
+                        flux[n] += source_flux * percentage / 100 / rounds
+                        flux_dipole[n] += source_flux / rounds
 
             except OSError:
                 print("######################")
@@ -858,12 +959,9 @@ class PostProcessAnalyzed:
                     + "-ScalarBeamProperties.csv",
                 )
                 continue
-        flux_percent = np.array(flux_percent)
         if source == "Dipole":
-            flux = np.array(flux)
-            flux_dipole = np.array(flux_dipole)
             return flux * scale_factor, flux_percent, flux_dipole * scale_factor
-        return flux_percent * scale_factor
+        return flux_percent
 
     def retrieve_bw_and_focusSize(self, folder_name: str, oe: str, nsimulations: int, rounds: int):
         """Extract the bandwidth and focus size from ScalarBeamProperties of an object.
@@ -879,35 +977,18 @@ class PostProcessAnalyzed:
             foc_x np.array: the horizontal focus
             foc_y np.array: the vertical focus
         """
-        bw_ind = 10
-        fx_ind = 4
-        fy_ind = 7
         bw = np.zeros(nsimulations)
         foc_x = np.zeros(nsimulations)
         foc_y = np.zeros(nsimulations)
-        n0 = 0
         for j in range(rounds):
             for n in range(nsimulations):
                 try:
-                    temp = np.loadtxt(
-                        folder_name
-                        + "/round_"
-                        + str(j)
-                        + "/"
-                        + str(n)
-                        + "_"
-                        + oe
-                        + "-ScalarBeamProperties.csv",
-                        skiprows=2,
+                    beam = _read_rayui_export(
+                        Path(folder_name) / f"round_{j}" / f"{n}_{oe}-ScalarBeamProperties.csv"
                     )
-                    bw[n] += (temp[bw_ind]) / rounds
-                    foc_x[n] += (temp[fx_ind]) / rounds
-                    foc_y[n] += (temp[fy_ind]) / rounds
-                    if n0 == (nsimulations - 1):
-                        n0 = 0
-                    else:
-                        n0 += 1
-
+                    bw[n] += beam.at[0, f"{oe}_energyH_width"] / rounds
+                    foc_x[n] += beam.at[0, f"{oe}_intensityH_width_X"] / rounds
+                    foc_y[n] += beam.at[0, f"{oe}_intensityH_width_Y"] / rounds
                 except OSError:
                     print("######################")
                     print(

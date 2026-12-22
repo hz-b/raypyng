@@ -344,7 +344,7 @@ class ParamElement(XmlElement):
         return param_id if param_id is not None else super().resolvable_name()
 
     def is_readout(self) -> bool:
-        """Derived ``world*`` frames are written by RAY-UI and must not be set."""
+        """Derived ``world*`` frames are geometry outputs, not scan parameters."""
         param_id = self.get_attribute("id") or ""
         return param_id.startswith("world")
 

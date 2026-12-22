@@ -132,11 +132,77 @@ Finally, the simulations can be run using:
 
     sim.run(multiprocessing="auto", force=True)
 
+With the Ray-UI engine, choose the worker mode for your workload:
+
+* ``"auto"`` chooses a worker count from available CPUs and memory. It runs
+  fixed batches and starts a fresh Ray-UI process for each sweep point.
+* ``"optimized"`` uses the same worker count, submits another point as each
+  finishes, and reuses Ray-UI processes while they fit the memory budget.
+* ``"rayui"`` gives Ray-UI's native Looper one table of sweep points per round.
+  Ray-UI chooses the number of simultaneous scan jobs. RayPyNG imports each
+  point's RML and exports and performs the requested Python analysis. This
+  requires a Ray-UI build with background Looper commands and a working Qt
+  offscreen platform plugin for parallel workers. A single-row table uses
+  the Looper’s sequential path. The current native interface exports to disk
+  and may run Ray-UI analysis during the scan even when Python analysis is
+  requested. RayPyNG removes raw exports after analysis if
+  ``remove_rawrays=True``.
+
+The native Looper uses a common beamline and applies each row's parameter
+values to it. A resumed run submits only the missing points. If those points
+have individually edited RML files that you want to keep, use
+``multiprocessing="optimized"`` with ``overwrite_rml=False``.
+
 .. important::
 
    Always guard the call to :code:`sim.run()` with
    :code:`if __name__ == '__main__':` so the script works correctly on macOS
    and Windows multiprocessing as well as on Linux.
+
+Updating an SX700 plane-grating monochromator
+=============================================
+
+With ``engine='rayx'``, raypyng detects SX700 premirror/grating pairs from their
+RML ``systemMount=1`` settings and recalculates both optical frames at every
+point. Energy, cff, groove-density, and diffraction-order scans need no additional
+PGM configuration:
+
+.. code-block:: python
+
+    sim = Simulate('beamline.rml', engine='rayx')
+    beamline = sim.rml.beamline
+    sim.params = [{beamline.Dipole.photonEnergy: [200, 1500, 2200]}]
+
+Both components must be marked for the SX700 mount. Incomplete pairs raise a
+configuration error before tracing. The RAY-UI backend uses its native mounting
+calculations.
+
+The helper reads the source energy and the grating's ``cFactor``, ``lineDensity``
+(lines/mm), and ``orderDiffraction``. It updates the premirror and grating
+positions, their complete world-direction frames, distances, and derived angles.
+The current RML SX700 mount defines the grating centre with ``pimpaleX0`` and
+``pimpaleY0``. This centre stays fixed during a pure energy scan, while the
+premirror intercept moves and both elements rotate. Editing the mount offsets
+also moves the grating centre.
+
+For a single configuration, update an RML directly:
+
+.. code-block:: python
+
+    from raypyng import RMLFile, update_pgm
+
+    rml = RMLFile('beamline.rml')
+    geometry = update_pgm(rml, 'PremirrorM2', 'PG', energy_eV=500, cff=2.25)
+    print(geometry.angles.grazing_alpha_deg)
+    print(geometry.angles.mirror_grazing_deg)
+    rml.write('beamline_500eV.rml')
+
+``calculate_pgm_angles`` also supplies angles independently of an RML file.
+Its alpha and beta are signed angles from the grating normal, matching RAY-UI.
+The geometry helper supports adjacent plane mirror/grating elements in one
+placement frame with one source and the SX700 mount. For VLS gratings the central
+line density determines these mounting angles. Grating efficiency is a separate
+optical calculation.
 
 Providing your own flux and efficiency tables
 =============================================

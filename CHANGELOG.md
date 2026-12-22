@@ -3,6 +3,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [2.0.0a8] - 22-December-2026
+
+- Ray-UI raw-ray postprocessing now uses the native fixed-grid width, intensity and energy weighting, and divergence angles. Scalar export and beam-waist readers handle native output fields.
+- Experimental Rayx analysis reconstructs symmetric crystal pairs, samples the coincident SI6 screen bundle, and uses intensity weights for energy bandwidth.
+- Sweep scheduling now supports fixed batches (`auto`), rolling workers with process reuse (`optimized`), and the native Ray-UI Looper (`rayui`).
+
+### Earlier changes in the 2.0 alpha series
+
 ### Added
 - RML 2.0 files written by the current RAY-UI development version can be read, edited and written. The same code reads RML 1.x files; there is no version switch.
   - Parameters are found both as direct `<param>` children and inside the chapters `placement`, `opticalSurfaceProperties` and `opticalSourceProperties`. An ID in two places raises `AmbiguousParameterError`.
@@ -11,7 +19,9 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
-- Workers reuse RAY-UI between points while its process tree stays within a memory budget. The scheduler fills available slots as points finish. On macOS with RAY-UI 161.1024 and two workers, median wall time for a 40-point mixed-ray sweep fell from 33.20 s to 31.51 s across three trials per revision.
+- Rayx remains an experimental backend. The current integration is retained for testing while geometry and throughput differences remain open. See the [Rayx validation status](tests/manual_tests/parity/CANDIDATE_STATUS.md).
+- `multiprocessing="auto"` restores fixed batches and a fresh RAY-UI process per sweep point. Choose `"optimized"` for automatic worker sizing with rolling submission and process reuse. Choose `"rayui"` to submit sweep points to RAY-UI’s native Looper process pool.
+- In optimized mode, workers reuse RAY-UI between points while its process tree stays within a memory budget. The scheduler fills available slots as points finish. On macOS with RAY-UI 161.1024 and two workers, median wall time for a 40-point mixed-ray sweep fell from 33.20 s to 31.51 s across three trials per revision.
 - Cleanup reads one-row analysis exports in groups. Median cleanup time for 96 points, 20 repeats and two exports fell from 3.319 s to 0.554 s. See the [benchmark runbook](tests/manual_tests/rayui_performance.md) for individual timings and reproduction steps.
 - All beamline loops (simulation toggles, recipes, inspect, rayx pre-update, postprocessing) use `beamline.objects()`, so group members are included.
 - Parameter paths no longer contain chapters or groups (`lab.beamline.Toroid.grazingIncAngle`). The central ray count is `lab.tracing.numberRays`; its parameter file is `input_param_tracing_numberRays.dat`.

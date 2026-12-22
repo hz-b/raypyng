@@ -126,6 +126,8 @@ Optional: rayx engine (experimental)
    Results may differ from RAY-UI, particularly for beamlines containing
    diffraction gratings.  Use it for exploratory purposes only and always
    cross-check against a RAY-UI simulation.
+   The paired CDR replay with a local Rayx candidate did not establish
+   agreement within the 1% target.
 
 raypyng can optionally use `rayx <https://github.com/hz-b/rayx>`_, a GPU-based
 ray-tracing engine, as an alternative simulation backend.  The rayx engine and
@@ -144,12 +146,30 @@ instructions.  Once rayx is available, you can switch the engine by passing
 
    sim = Simulate('beamline.rml', hide=True, engine='rayx')
 
-Known limitations at this stage:
+For Rayx runs, Raypyng automatically detects gratings in the prepared RML.
+It uses GraxPy's Nevière solver for plane blazed and laminar gratings with a
+bare substrate or one coating. For standard RAY VLS gratings the efficiency
+model uses the nominal line density at the reference footprint. Rayx still
+uses the variable line-spacing law for diffraction. This feature requires Python
+3.12 or 3.13 and GraxPy 0.6.3 or later.
 
-* Per-element photon flux calculated with the rayx engine may differ
-  significantly from RAY-UI for beamlines with a plane grating monochromator,
-  because the two engines model grating energy selectivity differently.
-* Grating diffraction efficiency is applied via graxpy (RCWA) as a
-  post-processing step, weighted by each ray's electric-field amplitude squared.
-* The ``graxpy_efficiency`` parameter must be set to ``True`` on
-  :class:`~raypyng.Simulate` to enable the efficiency correction.
+Raypyng computes the nominal efficiency for p polarization at each point's
+source energy and grating incidence angle. It checks convergence of the
+Fourier orders and profile resolution, then applies the efficiency to analyzed
+flux and transmission at and after the grating. Raw Rayx exports retain their
+original weights. The efficiency CSV and Python reproduction snippet record the
+settings used. Ray-UI continues to use its own grating efficiency calculation.
+
+Pass an absolute efficiency table as
+``grating_efficiency_overrides={"PG": table}`` for either backend. The table
+must contain unique positive ``Energy[eV]`` values and ``Efficiency`` values
+between zero and one. Raypyng interpolates within the covered energy range,
+applies that factor from the named grating onward, and records the factor in a
+point CSV. The override replaces the native or automatic grating loss.
+Existing supplemental ``sim.efficiency`` curves still multiply the result.
+
+Use ``graxpy_efficiency=False`` to disable automatic Rayx grating losses. In automatic mode an
+unsupported grating, missing model input, or failed convergence stops the point
+with an error. For manual numerical control, set ``graxpy_fourier_orders``,
+``graxpy_x_resolution_nm``, or ``graxpy_z_resolution_nm`` on
+:class:`~raypyng.Simulate`. Settings left at ``None`` are selected by convergence.

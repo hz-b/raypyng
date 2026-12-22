@@ -1,0 +1,878 @@
+[
+  {
+    "fixture": "CDR Figures/run_CDR_figures.sh",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/CDR Figures/run_CDR_figures.sh",
+    "revision": "1cc95ee2ffd8097c704e4a9e24dc10d1bdeb5eb9",
+    "sha256": "e50468e3e98bb745df9dc2ccaeba742ba3c6aa56d06b12d951c8c49b24a0d7af"
+  },
+  {
+    "fixture": "beamlines/si1-harmony-x/rml/harmonyx_1200_micro.rml",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si1-harmony-x/rml/harmonyx_1200_micro.rml",
+    "revision": "cb5959d55cb36931dd417f5dae48d22307e76cdb",
+    "sha256": "d2cddcd4d382736a6d24abc3623440a3c481a4dfbe762510bafda5ffd1acaaf8"
+  },
+  {
+    "fixture": "beamlines/si1-harmony-x/rml/harmonyx_1200_nano.rml",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si1-harmony-x/rml/harmonyx_1200_nano.rml",
+    "revision": "cb5959d55cb36931dd417f5dae48d22307e76cdb",
+    "sha256": "36322846f595ce486061ab7aefd3024ba3ce1e76463f0d0856167dcd4d17e4cb"
+  },
+  {
+    "fixture": "beamlines/si1-harmony-x/rml/harmonyx_2400_micro.rml",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si1-harmony-x/rml/harmonyx_2400_micro.rml",
+    "revision": "cb5959d55cb36931dd417f5dae48d22307e76cdb",
+    "sha256": "36b1c1c46e478aee2afaf1b50f549b06a4794d65f9e7ed8271502fe124982eea"
+  },
+  {
+    "fixture": "beamlines/si1-harmony-x/rml/harmonyx_2400_nano.rml",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si1-harmony-x/rml/harmonyx_2400_nano.rml",
+    "revision": "cb5959d55cb36931dd417f5dae48d22307e76cdb",
+    "sha256": "a0e832e00f8b28428b0ceabc70037db96ddebca3ee413c983f663726cbe909f5"
+  },
+  {
+    "fixture": "beamlines/si1-harmony-x/simulations/characterization/parameter.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si1-harmony-x/simulations/characterization/parameter.py",
+    "revision": "cb5959d55cb36931dd417f5dae48d22307e76cdb",
+    "sha256": "2d14819522889897e57cd354af9fc3a3caff3a665d6ca0a83a8dc7beb9082d5e"
+  },
+  {
+    "fixture": "beamlines/si1-harmony-x/simulations/characterization/run_CDR_figures.sh",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si1-harmony-x/simulations/characterization/run_CDR_figures.sh",
+    "revision": "cb5959d55cb36931dd417f5dae48d22307e76cdb",
+    "sha256": "57d9b8b60f290c40c18629a61d49fee42403b0f30026a8c1e392101dfb636d2e"
+  },
+  {
+    "fixture": "beamlines/si1-harmony-x/simulations/characterization/simulation_1200_micro.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si1-harmony-x/simulations/characterization/simulation_1200_micro.py",
+    "revision": "cb5959d55cb36931dd417f5dae48d22307e76cdb",
+    "sha256": "df8a210bab3b8ddc582df2267a4206746212018bdcbb12ff411ee6e78d6c421d"
+  },
+  {
+    "fixture": "beamlines/si1-harmony-x/simulations/characterization/simulation_1200_nano.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si1-harmony-x/simulations/characterization/simulation_1200_nano.py",
+    "revision": "cb5959d55cb36931dd417f5dae48d22307e76cdb",
+    "sha256": "01c8cc4903917549090764776b5d38ab024fd45210bec971cffb3c22c058ccb8"
+  },
+  {
+    "fixture": "beamlines/si1-harmony-x/simulations/characterization/simulation_2400_micro.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si1-harmony-x/simulations/characterization/simulation_2400_micro.py",
+    "revision": "cb5959d55cb36931dd417f5dae48d22307e76cdb",
+    "sha256": "f4c9a77808457788cc99045ed5ea08a61a3aa22afaadfad6981c9b280caa1535"
+  },
+  {
+    "fixture": "beamlines/si1-harmony-x/simulations/characterization/simulation_2400_nano.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si1-harmony-x/simulations/characterization/simulation_2400_nano.py",
+    "revision": "cb5959d55cb36931dd417f5dae48d22307e76cdb",
+    "sha256": "4f5334161de2a4575288d6eda74b271f632467909e801cab7a3fed3729bc682d"
+  },
+  {
+    "fixture": "beamlines/si1-harmony-x/simulations/characterization/simulation_rp.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si1-harmony-x/simulations/characterization/simulation_rp.py",
+    "revision": "cb5959d55cb36931dd417f5dae48d22307e76cdb",
+    "sha256": "cfe9ef6f579b26cdf3eb04134737214e1b9162c5cffe5e2a7adf50007b231b86"
+  },
+  {
+    "fixture": "beamlines/si2-delixirs/rml/delixirs_1200.rml",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si2-delixirs/rml/delixirs_1200.rml",
+    "revision": "e7e70012a7d77e3e67df66ef9fbcb068c0e5bb0e",
+    "sha256": "378088a3e997f1dfe6dff12f5b0b780967e6ad947e68cdad414a0efd0239d28a"
+  },
+  {
+    "fixture": "beamlines/si2-delixirs/rml/delixirs_2400.rml",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si2-delixirs/rml/delixirs_2400.rml",
+    "revision": "e7e70012a7d77e3e67df66ef9fbcb068c0e5bb0e",
+    "sha256": "d00c05cbc3de83336819a36eb101f8324a3555fa86280191e42055ff9c4cf7c4"
+  },
+  {
+    "fixture": "beamlines/si2-delixirs/rml/delixirs_500_XPCS_M1toroid_vls1.rml",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si2-delixirs/rml/delixirs_500_XPCS_M1toroid_vls1.rml",
+    "revision": "e7e70012a7d77e3e67df66ef9fbcb068c0e5bb0e",
+    "sha256": "2f2051ba1b1f7d6c5622e2131e0270fa27b65f1f07c4b1637f52a99b3894544a"
+  },
+  {
+    "fixture": "beamlines/si2-delixirs/rml/delixirs_500_XPCS_M1toroid_vls2_ML.rml",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si2-delixirs/rml/delixirs_500_XPCS_M1toroid_vls2_ML.rml",
+    "revision": "e7e70012a7d77e3e67df66ef9fbcb068c0e5bb0e",
+    "sha256": "9d26f6ad455cf8a140746c6b628e46b6fbafba83b4964d5ea80faad3c64d44e7"
+  },
+  {
+    "fixture": "beamlines/si2-delixirs/simulations/cdr_1200_low_energy_extension/parameter.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si2-delixirs/simulations/cdr_1200_low_energy_extension/parameter.py",
+    "revision": "e7e70012a7d77e3e67df66ef9fbcb068c0e5bb0e",
+    "sha256": "5b7feba0a2d7f92c0aead267c7864aca1d08bc56368699c9b7fd0cf6fa4b4d34"
+  },
+  {
+    "fixture": "beamlines/si2-delixirs/simulations/cdr_1200_low_energy_extension/runtime.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si2-delixirs/simulations/cdr_1200_low_energy_extension/runtime.py",
+    "revision": "e7e70012a7d77e3e67df66ef9fbcb068c0e5bb0e",
+    "sha256": "9c14b040580c4d3ad5856edd32988f6ecc72ae591b96e0919844fc421bbb9180"
+  },
+  {
+    "fixture": "beamlines/si2-delixirs/simulations/cdr_1200_low_energy_extension/simulation_1200.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si2-delixirs/simulations/cdr_1200_low_energy_extension/simulation_1200.py",
+    "revision": "e7e70012a7d77e3e67df66ef9fbcb068c0e5bb0e",
+    "sha256": "b5d3cf9d80917ab84d8ef210b37e1dae54ded3d919a9895faa16d72425630381"
+  },
+  {
+    "fixture": "beamlines/si2-delixirs/simulations/cdr_1200_low_energy_extension/simulation_1200_rp.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si2-delixirs/simulations/cdr_1200_low_energy_extension/simulation_1200_rp.py",
+    "revision": "e7e70012a7d77e3e67df66ef9fbcb068c0e5bb0e",
+    "sha256": "b8733a98c6ab37a0ce141780543b1d8c3710426e05e982998e291e39f5340c54"
+  },
+  {
+    "fixture": "beamlines/si2-delixirs/simulations/characterization/parameter.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si2-delixirs/simulations/characterization/parameter.py",
+    "revision": "e7e70012a7d77e3e67df66ef9fbcb068c0e5bb0e",
+    "sha256": "bbb3baf0d9506564c65ec1b86390f85e2bc4472638dfafeb40ff2451fc8ababf"
+  },
+  {
+    "fixture": "beamlines/si2-delixirs/simulations/characterization/run_CDR_figures.sh",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si2-delixirs/simulations/characterization/run_CDR_figures.sh",
+    "revision": "e7e70012a7d77e3e67df66ef9fbcb068c0e5bb0e",
+    "sha256": "186036d1c73d92c91dc7ba6cb56618942f25921f15e30b1a7faff9beb9a91e24"
+  },
+  {
+    "fixture": "beamlines/si2-delixirs/simulations/characterization/simulation_1200.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si2-delixirs/simulations/characterization/simulation_1200.py",
+    "revision": "e7e70012a7d77e3e67df66ef9fbcb068c0e5bb0e",
+    "sha256": "148eb866aba2304e12be76f39609b7c38bb3c61210c5af100738283ca7e6b259"
+  },
+  {
+    "fixture": "beamlines/si2-delixirs/simulations/characterization/simulation_1200_rp.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si2-delixirs/simulations/characterization/simulation_1200_rp.py",
+    "revision": "e7e70012a7d77e3e67df66ef9fbcb068c0e5bb0e",
+    "sha256": "64b45ec6175031d1f4f5b97a71b6a511c081ece9ecc6e099954e6d01805fff0f"
+  },
+  {
+    "fixture": "beamlines/si2-delixirs/simulations/characterization/simulation_2400.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si2-delixirs/simulations/characterization/simulation_2400.py",
+    "revision": "e7e70012a7d77e3e67df66ef9fbcb068c0e5bb0e",
+    "sha256": "ac0aa16a03598f4e8879ee446843cc3f5732f8e6d87d497eb18556f677c16089"
+  },
+  {
+    "fixture": "beamlines/si2-delixirs/simulations/characterization/simulation_2400_rp.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si2-delixirs/simulations/characterization/simulation_2400_rp.py",
+    "revision": "e7e70012a7d77e3e67df66ef9fbcb068c0e5bb0e",
+    "sha256": "b9435f733a1e94aedf5f9610b5cc30f6d0ae984242986df16b0a45fb57ba26e6"
+  },
+  {
+    "fixture": "beamlines/si2-delixirs/simulations/xpcs_branch/parameter.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si2-delixirs/simulations/xpcs_branch/parameter.py",
+    "revision": "e7e70012a7d77e3e67df66ef9fbcb068c0e5bb0e",
+    "sha256": "4197784b1621e2396c631bf611e258ba63933d863924ada05470a25f5cf6688b"
+  },
+  {
+    "fixture": "beamlines/si2-delixirs/simulations/xpcs_branch/simulation_vls1_coherent.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si2-delixirs/simulations/xpcs_branch/simulation_vls1_coherent.py",
+    "revision": "e7e70012a7d77e3e67df66ef9fbcb068c0e5bb0e",
+    "sha256": "e59901e9db6d2508476e3265dcc0e9fa0c0a1b572aa094fe7d46cd70fdaf2734"
+  },
+  {
+    "fixture": "beamlines/si2-delixirs/simulations/xpcs_branch/simulation_vls2_coherent.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si2-delixirs/simulations/xpcs_branch/simulation_vls2_coherent.py",
+    "revision": "e7e70012a7d77e3e67df66ef9fbcb068c0e5bb0e",
+    "sha256": "91650dcc6b154fb4c70fe57156028035a149e18cffdb26de6950c1b866e7552a"
+  },
+  {
+    "fixture": "beamlines/si2-delixirs/simulations/xpcs_branch/vls_gratings_parameters.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si2-delixirs/simulations/xpcs_branch/vls_gratings_parameters.py",
+    "revision": "e7e70012a7d77e3e67df66ef9fbcb068c0e5bb0e",
+    "sha256": "fe5df64999a2eb630b1c1d8ddc49643fd60307fefa6fb203270eb6be0d793468"
+  },
+  {
+    "fixture": "beamlines/si3-qmap/rml/QMAP.rml",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si3-qmap/rml/QMAP.rml",
+    "revision": "e22d47358e7b97874be6689668e459350503f134",
+    "sha256": "40ac93c11a39815abbf754c932573a0df8630c1d96c0f1b2a4d11aa5be34106b"
+  },
+  {
+    "fixture": "beamlines/si3-qmap/simulations/characterization/parameter.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si3-qmap/simulations/characterization/parameter.py",
+    "revision": "e22d47358e7b97874be6689668e459350503f134",
+    "sha256": "eaa911182753e28e7e0498732b54905ce7506654674b76fa8977409f26998e28"
+  },
+  {
+    "fixture": "beamlines/si3-qmap/simulations/characterization/run_CDR_figures.sh",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si3-qmap/simulations/characterization/run_CDR_figures.sh",
+    "revision": "e22d47358e7b97874be6689668e459350503f134",
+    "sha256": "770ab7570087b25c3ff27ddf10b68f759fcf59d28368dcf0907458a752f12266"
+  },
+  {
+    "fixture": "beamlines/si3-qmap/simulations/characterization/simulation_QMAP.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si3-qmap/simulations/characterization/simulation_QMAP.py",
+    "revision": "e22d47358e7b97874be6689668e459350503f134",
+    "sha256": "4353dc61dd7d08436415991819f99a13d022b48620bbae9d873ebc45b040318d"
+  },
+  {
+    "fixture": "beamlines/si3-qmap/simulations/characterization/simulation_QMAP_rp.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si3-qmap/simulations/characterization/simulation_QMAP_rp.py",
+    "revision": "e22d47358e7b97874be6689668e459350503f134",
+    "sha256": "318a8f4391f0f48b18714671bd86994a7a32ebf6cc214320a0ce30d1bc5d89be"
+  },
+  {
+    "fixture": "beamlines/si4-hr-rixs/beamline/rml/HRRIXS_100m_1200lpmm_KB.rml",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si4-hr-rixs/beamline/rml/HRRIXS_100m_1200lpmm_KB.rml",
+    "revision": "5a790a4d9058402015d53983258653eeaf33d6ad",
+    "sha256": "1dfe70c3dcbea2b2b1a2fc04bee06e74421cdae465c362b520f2566f3722d687"
+  },
+  {
+    "fixture": "beamlines/si4-hr-rixs/beamline/rml/HRRIXS_100m_400lpmm_KB.rml",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si4-hr-rixs/beamline/rml/HRRIXS_100m_400lpmm_KB.rml",
+    "revision": "5a790a4d9058402015d53983258653eeaf33d6ad",
+    "sha256": "77f073f419f2929385e5cb72ee4282d4e5a03aac107ad197d8f7deabf8d68ac3"
+  },
+  {
+    "fixture": "beamlines/si4-hr-rixs/beamline/rml/HRRIXS_100m_6000lpmm_KB.rml",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si4-hr-rixs/beamline/rml/HRRIXS_100m_6000lpmm_KB.rml",
+    "revision": "5a790a4d9058402015d53983258653eeaf33d6ad",
+    "sha256": "62815de4e18ec616bd313c5dca898c3e5b039f12507d57f9d6b6c66b19116304"
+  },
+  {
+    "fixture": "beamlines/si4-hr-rixs/beamline/simulations/characterization/parameter.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si4-hr-rixs/beamline/simulations/characterization/parameter.py",
+    "revision": "5a790a4d9058402015d53983258653eeaf33d6ad",
+    "sha256": "70ec811318bd1f44505339c3970db599a59ea9808d10704d6e96ffab12223c34"
+  },
+  {
+    "fixture": "beamlines/si4-hr-rixs/beamline/simulations/characterization/run_CDR_figures.sh",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si4-hr-rixs/beamline/simulations/characterization/run_CDR_figures.sh",
+    "revision": "5a790a4d9058402015d53983258653eeaf33d6ad",
+    "sha256": "d5d6327dc8cd3a0c9b3fa26e00c937e8d952932ca43144b91d92d2e432c0e66a"
+  },
+  {
+    "fixture": "beamlines/si4-hr-rixs/beamline/simulations/characterization/simulation_HRRIXS_1200.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si4-hr-rixs/beamline/simulations/characterization/simulation_HRRIXS_1200.py",
+    "revision": "5a790a4d9058402015d53983258653eeaf33d6ad",
+    "sha256": "2538380905b4ec1129f52f2cd6e5558430ff4e2aa60c95bf3120d53f288bac80"
+  },
+  {
+    "fixture": "beamlines/si4-hr-rixs/beamline/simulations/characterization/simulation_HRRIXS_1200_rp.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si4-hr-rixs/beamline/simulations/characterization/simulation_HRRIXS_1200_rp.py",
+    "revision": "5a790a4d9058402015d53983258653eeaf33d6ad",
+    "sha256": "5d07f3046fa04cac294171eab388ca2b8a8c0b5910b4b4ef8bd7874e9ebe7edf"
+  },
+  {
+    "fixture": "beamlines/si4-hr-rixs/beamline/simulations/characterization/simulation_HRRIXS_400.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si4-hr-rixs/beamline/simulations/characterization/simulation_HRRIXS_400.py",
+    "revision": "5a790a4d9058402015d53983258653eeaf33d6ad",
+    "sha256": "29f92dd59fcc67be2ca99486140023027cad7402d1f525145b95e8ca77936a3b"
+  },
+  {
+    "fixture": "beamlines/si4-hr-rixs/beamline/simulations/characterization/simulation_HRRIXS_400_rp.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si4-hr-rixs/beamline/simulations/characterization/simulation_HRRIXS_400_rp.py",
+    "revision": "5a790a4d9058402015d53983258653eeaf33d6ad",
+    "sha256": "465dc0bc08fb9fadf263971368e31d86421af9b34e90b3d2f95d5c4223b0d21a"
+  },
+  {
+    "fixture": "beamlines/si4-hr-rixs/beamline/simulations/characterization/simulation_HRRIXS_6000.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si4-hr-rixs/beamline/simulations/characterization/simulation_HRRIXS_6000.py",
+    "revision": "5a790a4d9058402015d53983258653eeaf33d6ad",
+    "sha256": "11b4436350b20dda74c8c997b55c0acf9c24e331ea88876b5ed5d860657a5293"
+  },
+  {
+    "fixture": "beamlines/si4-hr-rixs/beamline/simulations/characterization/simulation_HRRIXS_6000_rp.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si4-hr-rixs/beamline/simulations/characterization/simulation_HRRIXS_6000_rp.py",
+    "revision": "5a790a4d9058402015d53983258653eeaf33d6ad",
+    "sha256": "ce3fd94d3ec325901b9f8ef4b3fd9b1e7114f98356bc801afbf1e71f6da4ad6f"
+  },
+  {
+    "fixture": "beamlines/si5-csi/simulations/cdr_vls_refocus/focus_verification.json",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si5-csi/simulations/cdr_vls_refocus/focus_verification.json",
+    "revision": "cbf086ccc0c95d0a62caf7afe3a016c1c4305527",
+    "sha256": "b2b876b914a0611ab551692809a485efadf2ace79e4c408de7a040e46a3bf995"
+  },
+  {
+    "fixture": "beamlines/si5-csi/simulations/cdr_vls_refocus/rml/refocused_horizontal.rml",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si5-csi/simulations/cdr_vls_refocus/rml/refocused_horizontal.rml",
+    "revision": "cbf086ccc0c95d0a62caf7afe3a016c1c4305527",
+    "sha256": "00479361c75aa38c4052ab42a0a2188663268f5f0f9b1345f1aa3defe71dea23"
+  },
+  {
+    "fixture": "beamlines/si5-csi/simulations/cdr_vls_refocus/rml/refocused_vertical.rml",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si5-csi/simulations/cdr_vls_refocus/rml/refocused_vertical.rml",
+    "revision": "cbf086ccc0c95d0a62caf7afe3a016c1c4305527",
+    "sha256": "02f73763330fb6a0fc17c6aa9e73d637aa09c8fccde3254fcda4ddefa567b043"
+  },
+  {
+    "fixture": "beamlines/si5-csi/simulations/cdr_vls_refocus/runtime.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si5-csi/simulations/cdr_vls_refocus/runtime.py",
+    "revision": "cbf086ccc0c95d0a62caf7afe3a016c1c4305527",
+    "sha256": "9c14b040580c4d3ad5856edd32988f6ecc72ae591b96e0919844fc421bbb9180"
+  },
+  {
+    "fixture": "beamlines/si5-csi/simulations/cdr_vls_refocus/simulation_performance.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si5-csi/simulations/cdr_vls_refocus/simulation_performance.py",
+    "revision": "cbf086ccc0c95d0a62caf7afe3a016c1c4305527",
+    "sha256": "ce26b5a1ae6e2b0a65a666158cc686d67bbd23a2446c2ff077df144840e2a366"
+  },
+  {
+    "fixture": "beamlines/si5-csi/simulations/cdr_vls_refocus/validated_performance.json",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si5-csi/simulations/cdr_vls_refocus/validated_performance.json",
+    "revision": "cbf086ccc0c95d0a62caf7afe3a016c1c4305527",
+    "sha256": "9840f146e666859c90990b1dc3f9892dca7d3cff7cc411385fdb2fccfcd0bbe8"
+  },
+  {
+    "fixture": "beamlines/si5-csi/simulations/characterization/run_CDR_figures.sh",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si5-csi/simulations/characterization/run_CDR_figures.sh",
+    "revision": "cbf086ccc0c95d0a62caf7afe3a016c1c4305527",
+    "sha256": "2e06425badabe74a612e77028719c05e35474fa44092e142500f7f1fce18cd47"
+  },
+  {
+    "fixture": "beamlines/si6-ai-xpress/rml/AI-XPRESS_Si111_1st_hutch.rml",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si6-ai-xpress/rml/AI-XPRESS_Si111_1st_hutch.rml",
+    "revision": "2235bc7997a56d6f3762332cbded83b87b4b0e2b",
+    "sha256": "7de9b3cd3833363195b2ec89d5ba6e7399d72a213139d492032f4727e7a35881"
+  },
+  {
+    "fixture": "beamlines/si6-ai-xpress/rml/AI-XPRESS_Si111_2nd_hutch.rml",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si6-ai-xpress/rml/AI-XPRESS_Si111_2nd_hutch.rml",
+    "revision": "2235bc7997a56d6f3762332cbded83b87b4b0e2b",
+    "sha256": "9c530eafaa5947fe985de6744351fa71c3d415271caea7abab74c6d30500f8ff"
+  },
+  {
+    "fixture": "beamlines/si6-ai-xpress/rml/AI-XPRESS_Si311_1st_hutch.rml",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si6-ai-xpress/rml/AI-XPRESS_Si311_1st_hutch.rml",
+    "revision": "2235bc7997a56d6f3762332cbded83b87b4b0e2b",
+    "sha256": "fbffb63f70ef73cfd2641164fd3217a48eb6366406c5f42277da6efa5f8793d6"
+  },
+  {
+    "fixture": "beamlines/si6-ai-xpress/rml/AI-XPRESS_Si311_2nd_hutch.rml",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si6-ai-xpress/rml/AI-XPRESS_Si311_2nd_hutch.rml",
+    "revision": "2235bc7997a56d6f3762332cbded83b87b4b0e2b",
+    "sha256": "9c530eafaa5947fe985de6744351fa71c3d415271caea7abab74c6d30500f8ff"
+  },
+  {
+    "fixture": "beamlines/si6-ai-xpress/simulations/characterization/parameter.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si6-ai-xpress/simulations/characterization/parameter.py",
+    "revision": "2235bc7997a56d6f3762332cbded83b87b4b0e2b",
+    "sha256": "79c6d20dfe335605b34b6a182dd10f0bd1ce1c9c018c3836a5c7c7534d162164"
+  },
+  {
+    "fixture": "beamlines/si6-ai-xpress/simulations/characterization/run_CDR_figures.sh",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si6-ai-xpress/simulations/characterization/run_CDR_figures.sh",
+    "revision": "2235bc7997a56d6f3762332cbded83b87b4b0e2b",
+    "sha256": "606bce334e310033ac2a757cd181c03c758ceee7071ed01b537328756d683eea"
+  },
+  {
+    "fixture": "beamlines/si6-ai-xpress/simulations/characterization/simulation_Si111_1st_hutch.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si6-ai-xpress/simulations/characterization/simulation_Si111_1st_hutch.py",
+    "revision": "2235bc7997a56d6f3762332cbded83b87b4b0e2b",
+    "sha256": "f71eb7a472317f1b4ac318ae6df1e4dc7556de488bef9939ac868d8ba7358d91"
+  },
+  {
+    "fixture": "beamlines/si6-ai-xpress/simulations/characterization/simulation_Si111_2nd_hutch.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si6-ai-xpress/simulations/characterization/simulation_Si111_2nd_hutch.py",
+    "revision": "2235bc7997a56d6f3762332cbded83b87b4b0e2b",
+    "sha256": "aa2c671e4fd2ce5592910181648e0f063ff6a1bf3c230a58ed8f23384b6307fe"
+  },
+  {
+    "fixture": "beamlines/si6-ai-xpress/simulations/characterization/simulation_Si311_1st_hutch.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si6-ai-xpress/simulations/characterization/simulation_Si311_1st_hutch.py",
+    "revision": "2235bc7997a56d6f3762332cbded83b87b4b0e2b",
+    "sha256": "2623cfd45958cbab5614368f42a7f2039fff43f50cc3a2c20bb2365e21f9337b"
+  },
+  {
+    "fixture": "beamlines/si6-ai-xpress/simulations/characterization/simulation_Si311_2nd_hutch.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si6-ai-xpress/simulations/characterization/simulation_Si311_2nd_hutch.py",
+    "revision": "2235bc7997a56d6f3762332cbded83b87b4b0e2b",
+    "sha256": "ead9d0cd47229fe149ff57f5d6b4ee97ef0cb79d3a864da154ffdb08b4b41010"
+  },
+  {
+    "fixture": "beamlines/si7-10cubed/rml/STXM_600_PGM_BIII_Cryo_Rh.rml",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si7-10cubed/rml/STXM_600_PGM_BIII_Cryo_Rh.rml",
+    "revision": "faca426d7639b07bd53eaadf1dd3410aa58b6d92",
+    "sha256": "29a3af7bd24373262edc4e4c63c6cfae974d40b7e8130ebc7d63aa984c95393f"
+  },
+  {
+    "fixture": "beamlines/si7-10cubed/rml/STXM_600_PGM_BIII_Rh.rml",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si7-10cubed/rml/STXM_600_PGM_BIII_Rh.rml",
+    "revision": "faca426d7639b07bd53eaadf1dd3410aa58b6d92",
+    "sha256": "5f851c1e97423fbc7a28669bcd7642a53a61ef573ad9b5085bec81daeac57a7e"
+  },
+  {
+    "fixture": "beamlines/si7-10cubed/simulations/IVUE42/IVUE42-HL-1.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si7-10cubed/simulations/IVUE42/IVUE42-HL-1.csv",
+    "revision": "faca426d7639b07bd53eaadf1dd3410aa58b6d92",
+    "sha256": "40ff5d3e9d6a88184f373d05f0a838318863a85aea3cd6ffd14a022ce34a25e7"
+  },
+  {
+    "fixture": "beamlines/si7-10cubed/simulations/characterization/parameter.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si7-10cubed/simulations/characterization/parameter.py",
+    "revision": "faca426d7639b07bd53eaadf1dd3410aa58b6d92",
+    "sha256": "d6e9f1cd3c2dab2e9461bc7cb30e6421be997b919e00576174e8584b16b6e755"
+  },
+  {
+    "fixture": "beamlines/si7-10cubed/simulations/characterization/run_CDR_figures.sh",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si7-10cubed/simulations/characterization/run_CDR_figures.sh",
+    "revision": "faca426d7639b07bd53eaadf1dd3410aa58b6d92",
+    "sha256": "80d107132dfea1a84cca734b494ce7b1e16516fc61b6668e18711c09093b67f0"
+  },
+  {
+    "fixture": "beamlines/si7-10cubed/simulations/characterization/simulation_STXM_B3_Cryo_Rh.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si7-10cubed/simulations/characterization/simulation_STXM_B3_Cryo_Rh.py",
+    "revision": "faca426d7639b07bd53eaadf1dd3410aa58b6d92",
+    "sha256": "480167165966e3dc268939aa8aa45ee50a7a792759280984322d12094fe5bf3d"
+  },
+  {
+    "fixture": "beamlines/si7-10cubed/simulations/characterization/simulation_STXM_B3_Cryo_Rh_rp.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si7-10cubed/simulations/characterization/simulation_STXM_B3_Cryo_Rh_rp.py",
+    "revision": "faca426d7639b07bd53eaadf1dd3410aa58b6d92",
+    "sha256": "a573483099a7ac29e8fcc7b552d4f190da06cb80c88d3e96157307cb5d0e9c75"
+  },
+  {
+    "fixture": "beamlines/si7-10cubed/simulations/characterization/simulation_STXM_B3_Rh.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si7-10cubed/simulations/characterization/simulation_STXM_B3_Rh.py",
+    "revision": "faca426d7639b07bd53eaadf1dd3410aa58b6d92",
+    "sha256": "3b81b40032443b99fb990cd7421b81851223ff11fcd342646bd2cf068c10fb8a"
+  },
+  {
+    "fixture": "beamlines/si7-10cubed/simulations/characterization/simulation_STXM_B3_Rh_rp.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si7-10cubed/simulations/characterization/simulation_STXM_B3_Rh_rp.py",
+    "revision": "faca426d7639b07bd53eaadf1dd3410aa58b6d92",
+    "sha256": "98af7265684df44ca84696ff58fc638fac1ee125de1fdde0877a07ca4b03bbd1"
+  },
+  {
+    "fixture": "beamlines/si8-matname/rml/matname_1200.rml",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si8-matname/rml/matname_1200.rml",
+    "revision": "cc0add29fec0c1558e8761de46740c83d6ac6fb5",
+    "sha256": "d146eaa7a2262111ca04d562a03c53e83f470c542d1e79d38ff4310157b07e4d"
+  },
+  {
+    "fixture": "beamlines/si8-matname/rml/matname_2400.rml",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si8-matname/rml/matname_2400.rml",
+    "revision": "cc0add29fec0c1558e8761de46740c83d6ac6fb5",
+    "sha256": "42f7614f211777c0c8bee283ca4f30c076d0c1a445dd0df6bba50bf4a18158ca"
+  },
+  {
+    "fixture": "beamlines/si8-matname/rml/matname_dcm_Si111.rml",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si8-matname/rml/matname_dcm_Si111.rml",
+    "revision": "cc0add29fec0c1558e8761de46740c83d6ac6fb5",
+    "sha256": "f60489ef15defe3b5a256f9015d7b07e902f19833f27ac5aa30702f13c56381d"
+  },
+  {
+    "fixture": "beamlines/si8-matname/simulations/characterization/parameter.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si8-matname/simulations/characterization/parameter.py",
+    "revision": "cc0add29fec0c1558e8761de46740c83d6ac6fb5",
+    "sha256": "3b7f5af172388a39629d7b41280be1e393d619ee0a816f646e36664b406c3552"
+  },
+  {
+    "fixture": "beamlines/si8-matname/simulations/characterization/run_CDR_figures.sh",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si8-matname/simulations/characterization/run_CDR_figures.sh",
+    "revision": "cc0add29fec0c1558e8761de46740c83d6ac6fb5",
+    "sha256": "7ea1cf1781787c995128eb6d0347cde9362856d3a3a9a76e75a3ff0b5491f009"
+  },
+  {
+    "fixture": "beamlines/si8-matname/simulations/characterization/simulation_1200.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si8-matname/simulations/characterization/simulation_1200.py",
+    "revision": "cc0add29fec0c1558e8761de46740c83d6ac6fb5",
+    "sha256": "c7733d0aed470811e09eca3691034b21c97007a20dfc4d002ed0b4be89de7bd2"
+  },
+  {
+    "fixture": "beamlines/si8-matname/simulations/characterization/simulation_2400.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si8-matname/simulations/characterization/simulation_2400.py",
+    "revision": "cc0add29fec0c1558e8761de46740c83d6ac6fb5",
+    "sha256": "faff7760a0323e6f928f3bd0eaa99772a63f8cb6a101c3c661bff65fbd0cd013"
+  },
+  {
+    "fixture": "beamlines/si8-matname/simulations/characterization/simulation_dcm111.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si8-matname/simulations/characterization/simulation_dcm111.py",
+    "revision": "cc0add29fec0c1558e8761de46740c83d6ac6fb5",
+    "sha256": "f1f89ce792549f599d9d9a2b9e7758df79958c20c55c964c8070f9b93f6545de"
+  },
+  {
+    "fixture": "gratings/gr6000_HR-RIXS/Gr6000_k1_cff25.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/gratings/gr6000_HR-RIXS/Gr6000_k1_cff25.csv",
+    "revision": "1cc95ee2ffd8097c704e4a9e24dc10d1bdeb5eb9",
+    "sha256": "a74b5431b0c34d71e54aef82bd181ac2268efbd547768228795831cecd5b1ef1"
+  },
+  {
+    "fixture": "multilayer_monochromator_efficiency/PGM_ML/CrC_2order/raypyng_Cr_C_2400_1order_d-5.0nm.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/multilayer_monochromator_efficiency/PGM_ML/CrC_2order/raypyng_Cr_C_2400_1order_d-5.0nm.csv",
+    "revision": "1cc95ee2ffd8097c704e4a9e24dc10d1bdeb5eb9",
+    "sha256": "e92f9f8c089535891c6a0ab748e78fb60fd045b0eca6b98ece2c092cf586d0a6"
+  },
+  {
+    "fixture": "multilayer_monochromator_efficiency/PGM_ML/NiB4C_2order/raypyng_Ni_B4C_2400lmm_1order_d-5.0nm.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/multilayer_monochromator_efficiency/PGM_ML/NiB4C_2order/raypyng_Ni_B4C_2400lmm_1order_d-5.0nm.csv",
+    "revision": "1cc95ee2ffd8097c704e4a9e24dc10d1bdeb5eb9",
+    "sha256": "e58b3d26cf0adfeb5acbbe6b492d730d0df191c8c4373c15965af36dc52731dc"
+  },
+  {
+    "fixture": "multilayer_monochromator_efficiency/PGM_ML/NiB4C_2order/raypyng_Ni_B4C_2400lmm_1order_d-5.5nm.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/multilayer_monochromator_efficiency/PGM_ML/NiB4C_2order/raypyng_Ni_B4C_2400lmm_1order_d-5.5nm.csv",
+    "revision": "1cc95ee2ffd8097c704e4a9e24dc10d1bdeb5eb9",
+    "sha256": "863b89a66efe1e9f6d822bd3b7d50cba2f92c879f43a87afbfe86afabbc953ad"
+  },
+  {
+    "fixture": "multilayer_monochromator_efficiency/PGM_ML/WB4C_2order/raypyng_W_B4C_1order_d4.0nm.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/multilayer_monochromator_efficiency/PGM_ML/WB4C_2order/raypyng_W_B4C_1order_d4.0nm.csv",
+    "revision": "1cc95ee2ffd8097c704e4a9e24dc10d1bdeb5eb9",
+    "sha256": "e7569ea32c9e26cdb32f19655a5ccd314b8693e9f92775e8f3d5c066b39a1663"
+  },
+  {
+    "fixture": "multilayer_monochromator_efficiency/PGM_ML/WB4C_2order/raypyng_W_B4C_1order_d4.5nm.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/multilayer_monochromator_efficiency/PGM_ML/WB4C_2order/raypyng_W_B4C_1order_d4.5nm.csv",
+    "revision": "1cc95ee2ffd8097c704e4a9e24dc10d1bdeb5eb9",
+    "sha256": "88d1a11cd6affb4410ec352607cde087be7a0b0d614d9dc22e18662c2bf54893"
+  },
+  {
+    "fixture": "multilayer_monochromator_efficiency/VLS_ML/raypyng_SI2_vls.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/multilayer_monochromator_efficiency/VLS_ML/raypyng_SI2_vls.csv",
+    "revision": "1cc95ee2ffd8097c704e4a9e24dc10d1bdeb5eb9",
+    "sha256": "eb3d491127d4957bbab546b8d87d65bc8bfffa6321c739c80e16ec764d9bf35c"
+  },
+  {
+    "fixture": "src/b3_beamlines/__init__.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/src/b3_beamlines/__init__.py",
+    "revision": "1cc95ee2ffd8097c704e4a9e24dc10d1bdeb5eb9",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "fixture": "src/b3_beamlines/dipole_machine_params.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/src/b3_beamlines/dipole_machine_params.py",
+    "revision": "1cc95ee2ffd8097c704e4a9e24dc10d1bdeb5eb9",
+    "sha256": "727374a980c8c77fbacfa407123a9d897fcb8f096b440f83e214b63a5bfb5104"
+  },
+  {
+    "fixture": "src/b3_beamlines/machine_params.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/src/b3_beamlines/machine_params.py",
+    "revision": "1cc95ee2ffd8097c704e4a9e24dc10d1bdeb5eb9",
+    "sha256": "d29b8993dd42c69fa0876a8c89af12f98ec32bebeee60f2115452f5defb40e0d"
+  },
+  {
+    "fixture": "src/b3_beamlines/multilayer_monochromator_efficiency/__init__.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/src/b3_beamlines/multilayer_monochromator_efficiency/__init__.py",
+    "revision": "1cc95ee2ffd8097c704e4a9e24dc10d1bdeb5eb9",
+    "sha256": "b41d369fa149cf9241d4d118fd0eaccfa229863239a6c900a2bf24d2e2f32775"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/IVU28/spectra/raypyng/IVU28-HL.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/IVU28/spectra/raypyng/IVU28-HL.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "344f710edf8b5a49169110ac0d658ac08b83eb4608b3bbebb9df93776cb47ce7"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/IVU28/spectra/raypyng/IVU28-HL_coherent_flux.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/IVU28/spectra/raypyng/IVU28-HL_coherent_flux.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "83b659c8492333f72396eb95849e03d56eabbfd4664e717b761655caa5b20743"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/IVU28/spectra/raypyng/IVU28.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/IVU28/spectra/raypyng/IVU28.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "344f710edf8b5a49169110ac0d658ac08b83eb4608b3bbebb9df93776cb47ce7"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/IVU28/spectra/raypyng/IVU28_coherent_flux.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/IVU28/spectra/raypyng/IVU28_coherent_flux.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "83b659c8492333f72396eb95849e03d56eabbfd4664e717b761655caa5b20743"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/IVUE24/spectra/raypyng/Cryo-IVUE24-C-1.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/IVUE24/spectra/raypyng/Cryo-IVUE24-C-1.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "e64d679cbac542dd24da5f7d392ba53330a63b2ab100ebe410117dc7c6bf3a66"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/IVUE24/spectra/raypyng/Cryo-IVUE24-C-1_coherent_flux.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/IVUE24/spectra/raypyng/Cryo-IVUE24-C-1_coherent_flux.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "94ccadfece6c5d50d4cd1e32b82125146c491ecf5cf065ab92f0e92ea5b04e0f"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/IVUE24/spectra/raypyng/Cryo-IVUE24-HL-1.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/IVUE24/spectra/raypyng/Cryo-IVUE24-HL-1.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "e4a0f094b7c6acc084050879dd5fac60d7b57298eb995d281a83d9cefea89c59"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/IVUE24/spectra/raypyng/Cryo-IVUE24-HL-1_coherent_flux.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/IVUE24/spectra/raypyng/Cryo-IVUE24-HL-1_coherent_flux.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "dc0ee6efa6516410ef5b792e06bc16254f2d12280970caac517d51bd9fbca0c0"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/IVUE24/spectra/raypyng/Cryo-IVUE24-IN-1.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/IVUE24/spectra/raypyng/Cryo-IVUE24-IN-1.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "f5bf68b1b562f1da69625106366ace87e8389bd80ff6a3c27327bfcd4d45e249"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/IVUE24/spectra/raypyng/Cryo-IVUE24-IN-1_coherent_flux.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/IVUE24/spectra/raypyng/Cryo-IVUE24-IN-1_coherent_flux.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "ee2b80a44ac0ee013967d385fd64c95cadff6d70d7e3df2a785fd39e8c1da4e8"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/IVUE24/spectra/raypyng/Cryo-IVUE24-VL-1.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/IVUE24/spectra/raypyng/Cryo-IVUE24-VL-1.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "c9565efc16c3be8806bb094442a3d6b4671fbb848f19ad625f16501d1414e073"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/IVUE24/spectra/raypyng/Cryo-IVUE24-VL-1_coherent_flux.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/IVUE24/spectra/raypyng/Cryo-IVUE24-VL-1_coherent_flux.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "2a2649edb344b679ecbe246288063a491e7e8b7b50f8888518fb2f88763652f5"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/IVUE24/spectra/raypyng/IVUE24-C-1.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/IVUE24/spectra/raypyng/IVUE24-C-1.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "e64d679cbac542dd24da5f7d392ba53330a63b2ab100ebe410117dc7c6bf3a66"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/IVUE24/spectra/raypyng/IVUE24-C-1_coherent_flux.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/IVUE24/spectra/raypyng/IVUE24-C-1_coherent_flux.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "94ccadfece6c5d50d4cd1e32b82125146c491ecf5cf065ab92f0e92ea5b04e0f"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/IVUE24/spectra/raypyng/IVUE24-HL-1.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/IVUE24/spectra/raypyng/IVUE24-HL-1.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "e4a0f094b7c6acc084050879dd5fac60d7b57298eb995d281a83d9cefea89c59"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/IVUE24/spectra/raypyng/IVUE24-HL-1_coherent_flux.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/IVUE24/spectra/raypyng/IVUE24-HL-1_coherent_flux.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "dc0ee6efa6516410ef5b792e06bc16254f2d12280970caac517d51bd9fbca0c0"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/IVUE24/spectra/raypyng/IVUE24-IN-1.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/IVUE24/spectra/raypyng/IVUE24-IN-1.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "f5bf68b1b562f1da69625106366ace87e8389bd80ff6a3c27327bfcd4d45e249"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/IVUE24/spectra/raypyng/IVUE24-IN-1_coherent_flux.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/IVUE24/spectra/raypyng/IVUE24-IN-1_coherent_flux.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "ee2b80a44ac0ee013967d385fd64c95cadff6d70d7e3df2a785fd39e8c1da4e8"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/IVUE24/spectra/raypyng/IVUE24-VL-1.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/IVUE24/spectra/raypyng/IVUE24-VL-1.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "c9565efc16c3be8806bb094442a3d6b4671fbb848f19ad625f16501d1414e073"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/IVUE24/spectra/raypyng/IVUE24-VL-1_coherent_flux.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/IVUE24/spectra/raypyng/IVUE24-VL-1_coherent_flux.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "2a2649edb344b679ecbe246288063a491e7e8b7b50f8888518fb2f88763652f5"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/IVUE31/spectra/raypyng/IVUE31-C-1.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/IVUE31/spectra/raypyng/IVUE31-C-1.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "4c8f93dbc5c208f6fd8ff84b978bba28f750bbd987836bb0a5c3563acf38f47f"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/IVUE31/spectra/raypyng/IVUE31-C-1_coherent_flux.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/IVUE31/spectra/raypyng/IVUE31-C-1_coherent_flux.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "3e525bdaf67483c504046c5c52e43ef708e6caeddf445bd07a20d2cd37de5380"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/IVUE31/spectra/raypyng/IVUE31-HL-1.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/IVUE31/spectra/raypyng/IVUE31-HL-1.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "e2e1bcf006926451980156966aa93b472d9b152b0f6193aba208a2a62352dee2"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/IVUE31/spectra/raypyng/IVUE31-HL-1_coherent_flux.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/IVUE31/spectra/raypyng/IVUE31-HL-1_coherent_flux.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "8c58fa02fdd587a754742387934a849f4a0436d23fc423b4cb61ea969b033fdf"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/IVUE31/spectra/raypyng/IVUE31-IN-1.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/IVUE31/spectra/raypyng/IVUE31-IN-1.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "d779734109ccbd7f6aa75e200a0ddf7ce8c12ea881233dbb577af0d0976ec374"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/IVUE31/spectra/raypyng/IVUE31-IN-1_coherent_flux.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/IVUE31/spectra/raypyng/IVUE31-IN-1_coherent_flux.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "447af6119cf9c94f5e64bf323ef52b4335fec373ab41b53054152178930ad86a"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/IVUE31/spectra/raypyng/IVUE31-VL-1.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/IVUE31/spectra/raypyng/IVUE31-VL-1.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "ca04251d96959f7e6fc2a8055fba93c1292243d8ef55da4c40d43e9d03e76ff9"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/IVUE31/spectra/raypyng/IVUE31-VL-1_coherent_flux.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/IVUE31/spectra/raypyng/IVUE31-VL-1_coherent_flux.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "2737731e0072aa87fa802fec4744e8e251b6fa8122795c579e0410fcb5f59681"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/IVUE42/spectra/raypyng/IVUE42-C-1.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/IVUE42/spectra/raypyng/IVUE42-C-1.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "55db14defa30ac370096193e2728d3a714a57ada936535c07f3f75e188659500"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/IVUE42/spectra/raypyng/IVUE42-C-1_coherent_flux.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/IVUE42/spectra/raypyng/IVUE42-C-1_coherent_flux.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "0d970e27043b83330eed70ced301f3f979f43f56facf1927aaf70406c150f42f"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/IVUE42/spectra/raypyng/IVUE42-HL-1.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/IVUE42/spectra/raypyng/IVUE42-HL-1.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "ef841899bb92a81ba0bc2596f7c4c398b92c438260be40653dda1bbf5c465521"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/IVUE42/spectra/raypyng/IVUE42-HL-1_coherent_flux.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/IVUE42/spectra/raypyng/IVUE42-HL-1_coherent_flux.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "535ae539cb50bcfa6d6e768ddeaa4b31978c9ea67b47238cbfc88dccadfe38b0"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/IVUE42/spectra/raypyng/IVUE42-IN-1.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/IVUE42/spectra/raypyng/IVUE42-IN-1.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "55aa9b86e4da29841e5fe06d73903d61bd34420b7fad47f825092971ac39112e"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/IVUE42/spectra/raypyng/IVUE42-IN-1_coherent_flux.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/IVUE42/spectra/raypyng/IVUE42-IN-1_coherent_flux.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "be2aa8c5a0f86bd38cf5355c81254d8f2a24398ffdcadf3a6faa5005f03e04cd"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/IVUE42/spectra/raypyng/IVUE42-VL-1.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/IVUE42/spectra/raypyng/IVUE42-VL-1.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "800741af0050e082192d482ee197dff5f27668c6ddd8f0ab0adabac9cb3b3f65"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/IVUE42/spectra/raypyng/IVUE42-VL-1_coherent_flux.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/IVUE42/spectra/raypyng/IVUE42-VL-1_coherent_flux.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "e048a83719ff9e74d6b7619ac19268ab7f0deea825ca6cfdcd0fd817f65539a3"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/UE65/spectra/raypyng/UE65-C-1.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/UE65/spectra/raypyng/UE65-C-1.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "7dd77b673ce5c847c38892a7b49da7144560a056aabf9590edbb3a3c7d2a4b48"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/UE65/spectra/raypyng/UE65-C-1_coherent_flux.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/UE65/spectra/raypyng/UE65-C-1_coherent_flux.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "3e7da7c3f90cabfd2abef5f3b6621357f6adf883c3d80c796c5dfa8b747e1352"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/UE65/spectra/raypyng/UE65-HL-1.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/UE65/spectra/raypyng/UE65-HL-1.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "e95b7e6c0cf1f6768e9cc073c00a253a670a8683ec32a030c0a8a9db583ce24f"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/UE65/spectra/raypyng/UE65-HL-1_coherent_flux.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/UE65/spectra/raypyng/UE65-HL-1_coherent_flux.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "03422a4fa87212e1d17f99d3c36f0910c8257107e071feb0868d85ad2a3f21ba"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/UE65/spectra/raypyng/UE65-IN-1.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/UE65/spectra/raypyng/UE65-IN-1.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "6e3bdea2ea8393db434375432006a74b7668abf6252d8786163cfbddf401518a"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/UE65/spectra/raypyng/UE65-IN-1_coherent_flux.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/UE65/spectra/raypyng/UE65-IN-1_coherent_flux.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "344fc0daa768a6e3bda68abf7bc86b8312c5a937be3f995d680e47de7b4fb00e"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/UE65/spectra/raypyng/UE65-VL-1.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/UE65/spectra/raypyng/UE65-VL-1.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "ae5889303b43072c3763fc4a4eeaf2208f2b763b7380cf2d5ee51e485e27cf57"
+  },
+  {
+    "fixture": "undulator/UndulatorFiles_BESSY_III/UE65/spectra/raypyng/UE65-VL-1_coherent_flux.csv",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/UndulatorFiles_BESSY_III/UE65/spectra/raypyng/UE65-VL-1_coherent_flux.csv",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "a34613dfd1a767e3f1a69a7361692178672895c921cd846997e83f2ee717ff37"
+  },
+  {
+    "fixture": "undulator/src/undulator/__init__.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/src/undulator/__init__.py",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "fixture": "undulator/src/undulator/ivu28/__init__.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/src/undulator/ivu28/__init__.py",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "fixture": "undulator/src/undulator/ivu28/spectra/__init__.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/src/undulator/ivu28/spectra/__init__.py",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "ed4a066e438507ae1ca0b383395c689eb15a10a91e8d5fe86f2357e267397c10"
+  },
+  {
+    "fixture": "undulator/src/undulator/ivue24/__init__.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/src/undulator/ivue24/__init__.py",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "fixture": "undulator/src/undulator/ivue24/spectra/__init__.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/src/undulator/ivue24/spectra/__init__.py",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "056c3216cc2856c7a2402cd7f940f43ef191b01f34d103d62878cba023132717"
+  },
+  {
+    "fixture": "undulator/src/undulator/ivue31/__init__.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/src/undulator/ivue31/__init__.py",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "fixture": "undulator/src/undulator/ivue31/spectra/__init__.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/src/undulator/ivue31/spectra/__init__.py",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "e099318c12d8db49e32aa88c282d23f8d0a788a82201d6f3c942db42f7d9e4c2"
+  },
+  {
+    "fixture": "undulator/src/undulator/ivue42/__init__.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/src/undulator/ivue42/__init__.py",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "fixture": "undulator/src/undulator/ivue42/spectra/__init__.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/src/undulator/ivue42/spectra/__init__.py",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "10cb7a8841f29869762ced622e0bd38d954bdee885d155b2922a74094dbae80f"
+  },
+  {
+    "fixture": "undulator/src/undulator/ue65/__init__.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/src/undulator/ue65/__init__.py",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "fixture": "undulator/src/undulator/ue65/spectra/__init__.py",
+    "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/undulator/src/undulator/ue65/spectra/__init__.py",
+    "revision": "cb47577ab42d5da275cc21cc2c964022445b02f9",
+    "sha256": "7a26eb74e1c1a5edb349bf5d91ba802e6f7d1fb3bfbcfcecf221a7d16c9fc8ce"
+  }
+]

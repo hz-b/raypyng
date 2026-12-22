@@ -404,21 +404,22 @@ wheels = [
 
 [[package]]
 name = "graxpy"
-version = "0.4.4"
+version = "0.6.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "matplotlib" },
-    { name = "numba" },
-    { name = "numpy" },
-    { name = "pandas" },
-    { name = "psutil" },
-    { name = "scipy" },
-    { name = "tqdm" },
-    { name = "xrt" },
+    { name = "matplotlib", marker = "python_full_version < '3.14'" },
+    { name = "numba", marker = "python_full_version < '3.14'" },
+    { name = "numpy", marker = "python_full_version < '3.14'" },
+    { name = "pandas", marker = "python_full_version < '3.14'" },
+    { name = "psutil", marker = "python_full_version < '3.14'" },
+    { name = "scipy", marker = "python_full_version < '3.14'" },
+    { name = "threadpoolctl", marker = "python_full_version < '3.14'" },
+    { name = "tqdm", marker = "python_full_version < '3.14'" },
+    { name = "xrt", marker = "python_full_version < '3.14'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/28/f1/03fa09db6998108bd39a3e1413f2d17b9d19555b3d21171372747e84da39/graxpy-0.4.4.tar.gz", hash = "sha256:925d7ca5043cf27c865742190ea54b5d46e7bb77d2b1f800572fe1b8f0aec4b5", size = 731294, upload-time = "2026-06-18T10:22:49.51Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/07/3b/853128b3c26e032beb287ab6b8197f89920732b29557e290cb36cf423e77/graxpy-0.6.3.tar.gz", hash = "sha256:c373ed34cfdeba0a5291f753a1ca3388c6ad2361ce8dc04da673f28992fe6062", size = 3017838, upload-time = "2026-11-24T13:14:32.988Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f4/e5/5286c9a3f5e6f5ee1609bac0ed23fd5d4afe47acdcac292145568cd92e6b/graxpy-0.4.4-py3-none-any.whl", hash = "sha256:36d6009e454ca2777f3a41877071098ae3d2265f24dcb7ca4439313cf863780b", size = 772125, upload-time = "2026-06-18T10:22:46.279Z" },
+    { url = "https://files.pythonhosted.org/packages/5c/f5/c4e02fc30bec85d84ccb423dedbf95036dfe3ab20c09bdfaa9ec1a93d283/graxpy-0.6.3-py3-none-any.whl", hash = "sha256:bf59b698f6ce8be347bdba8caae31986bf9a38eda4f72060d6c6f5572d21b996", size = 3164265, upload-time = "2026-11-24T13:14:31.363Z" },
 ]
 
 [[package]]
@@ -787,8 +788,8 @@ name = "numba"
 version = "0.66.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "llvmlite" },
-    { name = "numpy" },
+    { name = "llvmlite", marker = "python_full_version < '3.14'" },
+    { name = "numpy", marker = "python_full_version < '3.14'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/ae/a0/570e3dc53e5602b49108f62a13e529f1eec8bfc7ef37d49c825924dcf546/numba-0.66.0.tar.gz", hash = "sha256:b900e63a0e26c05ea9a6d5a3a5a0a177cb64c5011887bf43edb8c3ed2c38d363", size = 2806181, upload-time = "2026-07-01T23:12:46.36Z" }
 wheels = [
@@ -1100,10 +1101,10 @@ name = "pyopencl"
 version = "2026.1.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "numpy" },
-    { name = "platformdirs" },
-    { name = "pytools" },
-    { name = "typing-extensions" },
+    { name = "numpy", marker = "python_full_version < '3.14'" },
+    { name = "platformdirs", marker = "python_full_version < '3.14'" },
+    { name = "pytools", marker = "python_full_version < '3.14'" },
+    { name = "typing-extensions", marker = "python_full_version < '3.14'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/d8/81/fd8a2a695916a82e861bcf17b5b8fd9f81e12c9e5931f9ba536678d7b43a/pyopencl-2026.1.2.tar.gz", hash = "sha256:4397dd0b4cbb8b55f3e09bf87114a2465574506b363890b805b860c348b61970", size = 445132, upload-time = "2026-01-16T22:52:24.765Z" }
 wheels = [
@@ -1242,9 +1243,9 @@ name = "pytools"
 version = "2026.1.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "platformdirs" },
-    { name = "siphash24" },
-    { name = "typing-extensions" },
+    { name = "platformdirs", marker = "python_full_version < '3.14'" },
+    { name = "siphash24", marker = "python_full_version < '3.14'" },
+    { name = "typing-extensions", marker = "python_full_version < '3.14'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/41/07/ad213383d0733f9ccb88e05bb79ace967946009f8652a2394f845648aa38/pytools-2026.1.1.tar.gz", hash = "sha256:260e0d88c9a903c65cfe34fbe818764f44a3f96e722e1a3645ce4d596add22b1", size = 86006, upload-time = "2026-06-03T20:28:26.914Z" }
 wheels = [
@@ -1299,7 +1300,7 @@ wheels = [
 
 [[package]]
 name = "raypyng"
-version = "2.0.0a7"
+version = "2.0.0a8"
 source = { virtual = "." }
 dependencies = [
     { name = "joblib" },
@@ -1328,14 +1329,14 @@ docs = [
     { name = "sphinx-rtd-theme" },
 ]
 rayx = [
-    { name = "graxpy" },
+    { name = "graxpy", marker = "python_full_version < '3.14'" },
     { name = "rayx" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "black", marker = "extra == 'dev'", specifier = ">=24.3.0" },
-    { name = "graxpy", marker = "extra == 'rayx'", specifier = ">=0.4.4" },
+    { name = "graxpy", marker = "python_full_version < '3.14' and extra == 'rayx'", specifier = ">=0.6.3" },
     { name = "joblib", specifier = ">=1.1.0" },
     { name = "matplotlib", specifier = ">=3.5.1" },
     { name = "myst-parser", marker = "extra == 'docs'", specifier = ">=2.0" },
@@ -1598,9 +1599,9 @@ name = "sphinx-tabs"
 version = "3.5.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "docutils" },
-    { name = "pygments" },
-    { name = "sphinx" },
+    { name = "docutils", marker = "python_full_version < '3.14'" },
+    { name = "pygments", marker = "python_full_version < '3.14'" },
+    { name = "sphinx", marker = "python_full_version < '3.14'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/ce/30/ca5b0de830f369968d8e3483dd45a8908fd10169c05cd9837f0bd075982e/sphinx_tabs-3.5.0.tar.gz", hash = "sha256:91dba1187e4c35fd37380a56ac228bbd54c6c649b2351829f3bf033718277537", size = 17006, upload-time = "2026-03-03T23:00:30.404Z" }
 wheels = [
@@ -1688,6 +1689,15 @@ wheels = [
 ]
 
 [[package]]
+name = "threadpoolctl"
+version = "3.8.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/56/97/b4748951a683e369513691c8eea33d100298d556308dcb0ab66b132a67f0/threadpoolctl-3.8.0.tar.gz", hash = "sha256:01080674ad7ac6182429c918a79de92da789bb448acc02fc0b620b1abd6b6137", size = 39424, upload-time = "2026-11-05T11:08:51.112Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/54/1b/831f2de4840a25db1dd7b1afea433ccafe6bb10aca07e13264f2079462d0/threadpoolctl-3.8.0-py3-none-any.whl", hash = "sha256:f1b49c82704d50f13ffae019c727b0fa4f6791a58f48f06a09c45face1be66da", size = 32091, upload-time = "2026-11-05T11:08:49.773Z" },
+]
+
+[[package]]
 name = "tqdm"
 version = "4.68.3"
 source = { registry = "https://pypi.org/simple" }
@@ -1746,16 +1756,16 @@ name = "xrt"
 version = "1.6.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "colorama" },
-    { name = "distro" },
-    { name = "matplotlib" },
-    { name = "numpy" },
-    { name = "pyopencl" },
-    { name = "pyopengl" },
-    { name = "scipy" },
-    { name = "siphash24" },
-    { name = "sphinx" },
-    { name = "sphinx-tabs" },
-    { name = "sphinxcontrib-jquery" },
+    { name = "colorama", marker = "python_full_version < '3.14'" },
+    { name = "distro", marker = "python_full_version < '3.14'" },
+    { name = "matplotlib", marker = "python_full_version < '3.14'" },
+    { name = "numpy", marker = "python_full_version < '3.14'" },
+    { name = "pyopencl", marker = "python_full_version < '3.14'" },
+    { name = "pyopengl", marker = "python_full_version < '3.14'" },
+    { name = "scipy", marker = "python_full_version < '3.14'" },
+    { name = "siphash24", marker = "python_full_version < '3.14'" },
+    { name = "sphinx", marker = "python_full_version < '3.14'" },
+    { name = "sphinx-tabs", marker = "python_full_version < '3.14'" },
+    { name = "sphinxcontrib-jquery", marker = "python_full_version < '3.14'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/9b/be/ac9f9310d1655cf664f271dcb7b6fe62b69d9d977509239c42a66b00f2e2/xrt-1.6.2.tar.gz", hash = "sha256:865d3857070050478fdcd6c0a80aa4455ffb266a019d60fa58f7e9779a66f37d", size = 9208167, upload-time = "2026-02-07T14:16:47.833Z" }

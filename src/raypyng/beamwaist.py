@@ -72,7 +72,7 @@ def _trace_element_block(index, csv_path, z_max, step_z, rot, lim, step, factor)
     Returns:
         tuple(int, np.ndarray, np.ndarray): ``(index, block_x, block_y)``.
     """
-    rays = pd.read_csv(csv_path, sep=r"\s+", skiprows=2, header=None).to_numpy()
+    rays = pd.read_csv(csv_path, sep=r"\s+", skiprows=2, comment="#", header=None).to_numpy()
     max_n_rays = int(rays.shape[0] / factor) if factor is not False else rays.shape[0]
     if max_n_rays < 100:
         raise ValueError(
@@ -275,6 +275,7 @@ class PlotBeamwaist:
                 os.path.join(self.directory, "round_0", "0_" + name + "-RawRaysOutgoing.csv"),
                 sep=r"\s+",
                 skiprows=2,
+                comment="#",
                 header=None,
             ).to_numpy()
             if self.factor is not False:

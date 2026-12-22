@@ -1,6 +1,6 @@
 [project]
 name = "raypyng"
-version = "2.0.0a7"
+version = "2.0.0a8"
 
 authors = [
   { name = "Simone Vadilonga, Ruslan Ovsyannikov, Sebastian Sachse", email = "simone.vadilonga@helmholtz-berlin.de" },
@@ -30,7 +30,7 @@ dependencies = [
 [project.optional-dependencies]
 rayx = [
   "rayx>=0.4.5",
-  "graxpy>=0.4.4",
+  "graxpy>=0.6.3; python_version < '3.14'",
 ]
 dev = [
   "pytest>=8.0",
