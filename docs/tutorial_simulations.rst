@@ -132,6 +132,27 @@ Finally, the simulations can be run using:
 
     sim.run(multiprocessing="auto", force=True)
 
+With the Ray-UI engine, choose the worker mode for your workload:
+
+* ``"auto"`` chooses a worker count from available CPUs and memory. It runs
+  fixed batches and starts a fresh Ray-UI process for each sweep point.
+* ``"optimized"`` uses the same worker count, submits another point as each
+  finishes, and reuses Ray-UI processes while they fit the memory budget.
+* ``"rayui"`` gives Ray-UI's native Looper one table of sweep points per round.
+  Ray-UI chooses the number of simultaneous scan jobs. RayPyNG imports each
+  point's RML and exports and performs the requested Python analysis. This
+  requires a Ray-UI build with background Looper commands and a working Qt
+  offscreen platform plugin for parallel workers. A single-row table uses
+  the Looper’s sequential path. The current native interface exports to disk
+  and may run Ray-UI analysis during the scan even when Python analysis is
+  requested. RayPyNG removes raw exports after analysis if
+  ``remove_rawrays=True``.
+
+The native Looper uses a common beamline and applies each row's parameter
+values to it. A resumed run submits only the missing points. If those points
+have individually edited RML files that you want to keep, use
+``multiprocessing="optimized"`` with ``overwrite_rml=False``.
+
 .. important::
 
    Always guard the call to :code:`sim.run()` with

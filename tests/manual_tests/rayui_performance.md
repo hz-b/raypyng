@@ -128,3 +128,70 @@ The scheduler-only experiment used the same updated aggregation code in both mod
 Trial order was fixed, rolling, rolling, fixed, fixed, rolling. Cleanup timings include
 CSV reading, averaging, result writing and removal of the analyzed inputs. Input generation
 and output verification were outside the timed interval.
+
+## Compare the three worker modes
+
+From the repository root, run:
+
+```bash
+python tests/manual_tests/benchmark_rayui_performance.py workers --ray-path "$RAYUI_DIR"
+```
+
+The benchmark uses the dipole beamline with a 60-point sweep (1,000 through
+1,059 source rays) and a single 1,000,000-ray trace. It times the full
+`Simulate.run` call through detector export and Python analysis.
+Each trial uses a fresh directory. The script rotates the order of the three
+modes and checks that every requested ray count has one contributing repeat.
+
+The current `rayui` mode sends a table to the native Looper with
+`maxParallelJobs=0`. Ray-UI distributes the rows. The Looper writes raw
+exports to disk for RayPyNG to analyze. Both other modes retain their usual
+streaming path when the build supports it. The timings therefore include the
+normal export and analysis costs for each mode.
+
+On the tested macOS installations (Ray-UI 161.1024 and 161.1067), the app
+bundle included the Cocoa platform plugin but lacked the Qt offscreen plugin
+that Ray-UI requests when launching each scan worker. A single-row scan ran
+on macOS. A multi-row scan required a build with the offscreen plugin.
+See the [upstream worker launch](https://github.com/hz-b/RAY-UI/blob/acad2760318997876e812ba8d810979f5307dff4/src/Ray-UI/Looper/processpoolscanexecutor.cpp#L283).
+
+### Historical macOS baseline with per-point native tracing
+
+These are the earlier results from before `rayui` was changed to submit a
+native Looper scan. The former `rayui` rows measure one Ray-UI process tracing
+points sequentially.
+
+Reference host: Apple M1 Max, 10 CPU cores, 32 GiB RAM, macOS 27.0.1,
+Python 3.12.13, Ray-UI 161.1024. Native background tracing was enabled for
+all modes. The two automatic pool modes selected ten workers; `rayui` used one.
+
+| Workload | Mode | Three trials (seconds) | Median (seconds) | Speedup vs. auto |
+| --- | --- | --- | ---: | ---: |
+| 60 short points | auto | 15.578, 13.950, 15.243 | 15.243 | 1.00× |
+| 60 short points | optimized | 12.432, 11.776, 12.428 | 12.428 | 1.23× |
+| 60 short points | rayui | 104.905, 103.522, 104.582 | 104.582 | 0.15× |
+| One long trace | auto | 17.291, 17.441, 17.409 | 17.409 | 1.00× |
+| One long trace | optimized | 17.290, 17.342, 17.345 | 17.342 | 1.00× |
+| One long trace | rayui | 17.298, 17.327, 17.672 | 17.327 | 1.00× |
+
+Optimized finished first in all three sweep comparisons. The long-trace ranges
+overlap. With a single sweep point, only one Ray-UI session has tracing work in
+any mode. Sampling the Ray-UI process in two native-mode long trials showed peaks
+of 103% and 115% CPU (100% is one core). Enabling the native preference gave no
+measurable advantage for this beamline. All 18 runs passed the recap checks for
+requested ray counts and contributing repeats. Ray-UI emitted legacy XML and
+ellipsoid misalignment warnings on this fixture across modes.
+
+
+In a direct trace of the million-ray input, Ray-UI reported `single threaded`
+for all nine stages even though `getconfig` returned `true` for background
+tracing. The same check with `OMP_NUM_THREADS=10` produced the same stage
+reports. These timings therefore measure delegation to one Ray-UI session
+on this fixture; they do not measure a successful multicore trace.
+
+In [the upstream renderer](https://github.com/hz-b/RAY-UI/blob/0f53c102ae1a36c2e428ea51d71c3eb8c67f958b/src/Ray-UI/renderer.cpp#L150),
+parallel tracing requires both native threading and a thread-safe beamline
+object. [Object eligibility defaults to false](https://github.com/hz-b/RAY-UI/blob/0f53c102ae1a36c2e428ea51d71c3eb8c67f958b/src/Ray-UI/beamlineobject.h#L156).
+The [native Looper process pool](https://github.com/hz-b/RAY-UI/blob/0f53c102ae1a36c2e428ea51d71c3eb8c67f958b/src/Ray-UI/Looper/processpoolscanexecutor.cpp#L286)
+runs scan points in separate processes through a different interface and was
+outside this comparison.

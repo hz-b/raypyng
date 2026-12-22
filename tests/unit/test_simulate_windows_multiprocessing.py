@@ -497,3 +497,45 @@ def test_stalled_pool_is_retired_before_more_work_is_submitted(sim, monkeypatch)
         ("submit", 1, [1]),
         ("shutdown", 1, False),
     ]
+
+
+def test_named_worker_counts(sim, monkeypatch):
+    monkeypatch.setattr(simulate_module.os, "cpu_count", lambda: 8)
+    monkeypatch.setattr(
+        simulate_module.psutil, "virtual_memory", lambda: SimpleNamespace(available=6 * 1024**3)
+    )
+    for mode in ("auto", "optimized"):
+        assert sim._resolve_multiprocessing_workers(mode) == 4
+    assert sim._resolve_multiprocessing_workers("rayui") == 1
+    sim._engine = "rayx"
+    with pytest.raises(ValueError, match="ray-ui engine"):
+        sim._resolve_multiprocessing_workers("rayui")
+
+
+def test_auto_batches_span_rounds_and_count_skipped_points(sim, monkeypatch):
+    sim._worker_mode = "auto"
+    sim.batch_size = 3
+    sim.repeat = 2
+    sim.logger = SimpleNamespace(info=lambda *args: None)
+    batches = []
+    monkeypatch.setattr(simulate_module, "ProcessPoolExecutor", lambda **kwargs: object())
+    monkeypatch.setattr(sim, "_missing_simulations_for_round", lambda rnd: [0])
+    monkeypatch.setattr(sim, "_round_points", lambda rnd, *args: iter([(rnd, 0), None]))
+    monkeypatch.setattr(sim, "_final_check_on_simulations_and_shutdown", lambda bar: (False, bar))
+    monkeypatch.setattr(sim, "_shutdown_executor", lambda *args: None)
+
+    def record(durations, batch, executor, pbar, more_points, progress_directory):
+        assert tuple(more_points) == ()
+        batches.append(batch)
+
+    monkeypatch.setattr(sim, "_wait_for_simulation_batch", record)
+    sim._execute_simulations(1, False, 4, None)
+    assert batches == [[(0, 0), (1, 0)]]
+
+
+def test_native_looper_status_uses_subcommand():
+    from raypyng.runner import RayUIAPI
+
+    assert RayUIAPI._parse_status_line("looper", "looper run success") == "success"
+    assert RayUIAPI._parse_status_line("looper", "looper run failed: missing worker") == "failed"
+    assert RayUIAPI._parse_status_line("looper", "looper run: Running scans 1-3 / 3") is None

@@ -16,24 +16,51 @@ from raypyng import Simulate
 from raypyng.postprocessing import PostProcess, RayProperties
 
 
-def sweep(root, points, ray_path, keep_raw=False):
+def sweep(root, points, ray_path, keep_raw=False, workers=2, counts=None):
     beamline = Path(__file__).parent / "rml" / "dipole_beamline.rml"
     sim = Simulate(str(beamline.resolve()), ray_path=ray_path, hide=sys.platform != "darwin")
     sim.path = str(root)
     sim.simulation_name = "benchmark"
-    counts = [100000 + i if i % 10 == 9 else 1000 + i for i in range(points)]
+    if counts is None:
+        counts = [100000 + i if i % 10 == 9 else 1000 + i for i in range(points)]
     beam = sim.rml.beamline
     sim.params = [{beam.Dipole.numberRays: np.array(counts)}]
     sim.exports = [{beam.DetectorAtFocus: ["RawRaysOutgoing"]}]
     sim.analyze = False
     sim.raypyng_analysis = True
     started = perf_counter()
-    sim.run(multiprocessing=2, force=True, remove_rawrays=not keep_raw)
+    sim.run(multiprocessing=workers, force=True, remove_rawrays=not keep_raw)
     elapsed = perf_counter() - started
     recap = pd.read_csv(next(root.rglob("DetectorAtFocus_RawRaysOutgoing.csv")))
     assert list(recap["Dipole.numberRays"]) == counts
     assert recap["Contributing repeats"].eq(1).all()
+    assert recap["NumberRaysSurvived"].between(0, recap["Dipole.numberRays"]).all()
+    np.testing.assert_allclose(
+        recap["PercentageRaysSurvived"], 100 * recap["NumberRaysSurvived"] / counts
+    )
     return elapsed
+
+
+def compare_workers(args):
+    modes = ["auto", "optimized", "rayui"]
+    workloads = {"short": list(range(1000, 1000 + (args.points or 60))), "long": [1000000]}
+    for name, counts in workloads.items():
+        results = {mode: [] for mode in modes}
+        for trial in range(args.trials):
+            offset = trial % len(modes)
+            for mode in modes[offset:] + modes[:offset]:
+                with TemporaryDirectory() as work:
+                    seconds = sweep(
+                        Path(work), len(counts), args.ray_path, args.keep_raw,
+                        workers=mode, counts=counts,
+                    )
+                results[mode].append(seconds)
+                print(f"RESULT {name} {mode} {seconds:.3f}", flush=True)
+        for mode, times in results.items():
+            print(
+                f"{name} {mode}: median {median(times):.3f}s, "
+                f"range {min(times):.3f}–{max(times):.3f}s"
+            )
 
 
 def cleanup(root, points):
@@ -74,7 +101,7 @@ def cleanup(root, points):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("sweep", "cleanup"))
+    parser.add_argument("mode", choices=("sweep", "cleanup", "workers"))
     parser.add_argument(
         "--fixed-batches",
         action="store_true",
@@ -97,6 +124,10 @@ if __name__ == "__main__":
             return wait_batch(self, durations, batch, executor, pbar, progress_directory=progress_directory)
 
         Simulate._wait_for_simulation_batch = drain_batch
+
+    if args.mode == "workers":
+        compare_workers(args)
+        sys.exit(0)
 
     times = []
     for trial in range(args.trials):

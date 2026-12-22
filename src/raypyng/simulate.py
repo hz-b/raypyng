@@ -285,7 +285,8 @@ class SimulationParams:
         Returns:
             (bool): True if the parameter is enabled, False otherwise
         """
-        return param.enabled == "T"
+        # Global tracing parameters in RML 2.0 can omit the enabled attribute.
+        return getattr(param, "enabled", "T") == "T"
 
     def _enable_param(self, param):
         """Set :code:`enabled='T'` and :code:`auto='F'` in a beamline object
@@ -481,6 +482,7 @@ class Simulate:
         self.ray_path = ray_path  # RAY-UI installation path
         self.overwrite_rml = True  # Overwrite RML files
         self._sim_folder = None  # Simulation folder name
+        self._worker_mode = None
         self.batch_size = 50
         # Bootstrap idle window.  This must be generous: it is the only window
         # available before the first simulation reports in, and the adaptive
@@ -1037,7 +1039,8 @@ class Simulate:
 
         # Prepare data for CSV and TXT files
         header = ["Simulation Number"] + [
-            f"{param._parent['name']}.{param['id']}" for param in params
+            param.get_full_path().removeprefix("lab.beamline.").removeprefix("lab.")
+            for param in params
         ]
         row = [str(simulation_number)] + [param for param in params.values()]
 
@@ -1219,7 +1222,7 @@ class Simulate:
             for exp_oe in d.keys():
                 for exp in d[exp_oe]:
                     temp_exp_list = []
-                    temp_exp_list.append(exp_oe["name"])
+                    temp_exp_list.append(exp_oe.attributes().original()["name"])
                     temp_exp_list.append(exp)
                     temp_exp_list.append(path)
                     temp_exp_list.append(str(sim_number) + "_")
@@ -1304,23 +1307,27 @@ class Simulate:
     def _resolve_multiprocessing_workers(self, multiprocessing):
         if isinstance(multiprocessing, str):
             mode = multiprocessing.lower()
-            if mode not in {"auto", "max"}:
+            if mode == "rayui":
+                if self._engine != "ray-ui":
+                    raise ValueError("multiprocessing='rayui' requires the ray-ui engine")
+                return 1
+            if mode not in {"auto", "optimized", "max"}:
                 raise ValueError(
                     "The 'multiprocessing' argument must be an integer greater than 0, "
-                    "or one of: 'auto', 'max'."
+                    "or one of: 'auto', 'optimized', 'rayui', 'max'."
                 )
 
             cpu_count = os.cpu_count() or 1
             available_ram_gb = max(1, int(psutil.virtual_memory().available / (1024**3)))
 
-            if mode == "auto":
+            if mode in {"auto", "optimized"}:
                 return max(1, min(cpu_count, available_ram_gb - 2))
             return max(1, min(cpu_count, available_ram_gb))
 
         if not isinstance(multiprocessing, int) or multiprocessing < 1:
             raise ValueError(
                 "The 'multiprocessing' argument must be an integer greater than 0, "
-                "or one of: 'auto', 'max'."
+                "or one of: 'auto', 'optimized', 'rayui', 'max'."
             )
         return multiprocessing
 
@@ -1372,8 +1379,10 @@ class Simulate:
             recipe (SimulationRecipe, optional): Recipe for simulation setup.
                                                     Defaults to None.
             multiprocessing (int or str, optional): Number of processes for parallel execution,
-                                                    or 'auto'/'max' to derive it from available
-                                                    CPUs and RAM. Defaults to 1.
+                                                    'auto' for fixed batches and fresh processes,
+                                                    'optimized' for automatic sizing and reuse,
+                                                    'rayui' for a native Looper scan,
+                                                    or 'max' for maximum workers. Defaults to 1.
             force (bool, optional): Re-execute completed simulations. By default, matching
                 analyzed rounds are reused when increasing repeat.
             overwrite_rml (bool, optional): Overwrite existing RML files. Defaults to True.
@@ -1384,6 +1393,7 @@ class Simulate:
             remove_round_folders (bool, optional): Remove round directories after the run.
                 Raypyng keeps running totals in a single repeat metadata file.
         """
+        self._worker_mode = multiprocessing.lower() if isinstance(multiprocessing, str) else None
         multiprocessing = self._resolve_multiprocessing_workers(multiprocessing)
         self._validate_windows_multiprocessing_runtime(multiprocessing)
         run_start = time.monotonic()
@@ -1434,7 +1444,10 @@ class Simulate:
         pbar = self._initialize_progress_bar(total_simulations, description="Simulations Completed")
         self._seed_progress_bar_eta(pbar)
         try:
-            self._execute_simulations(multiprocessing, force, total_simulations, pbar)
+            if self._worker_mode == "rayui":
+                self._execute_looper(force, pbar)
+            else:
+                self._execute_simulations(multiprocessing, force, total_simulations, pbar)
             self.logger.info("Simulation completed successfully.")
         except KeyboardInterrupt:
             self.logger.error("Simulation Interrupted.", exc_info=True)
@@ -1790,7 +1803,9 @@ class Simulate:
         self._save_parameters_to_file(self.sim_path)
         self._remove_recap_files()
         self._recap_header_written = False
-        self._initial_eta_seed = self._build_initial_eta_seed()
+        self._initial_eta_seed = (
+            None if self._worker_mode == "rayui" else self._build_initial_eta_seed()
+        )
         self._print_simulations_info()
 
     def _repeat_signature(self):
@@ -2004,6 +2019,43 @@ class Simulate:
                 "'sim.params.append(...)' are not supported."
             )
 
+    def _execute_looper(self, force, pbar):
+        from .native_looper import run_scan, scan_columns
+
+        self._unfinished_attempts = set()
+        for rnd in range(self.repeat):
+            missing = set(self._missing_simulations_for_round(rnd))
+            points = []
+            rows = []
+            columns = []
+            for index, params in enumerate(self.sp.simulation_parameters_generator()):
+                if rnd == 0:
+                    self._update_simulation_recap_files(params, index)
+                if not force and index not in missing:
+                    pbar.update(1)
+                    continue
+                if not self.overwrite_rml:
+                    existing = Path(
+                        self.sim_path, f"round_{rnd}", f"{index}_{self.simulation_name}.rml"
+                    )
+                    if existing.exists():
+                        raise ValueError(
+                            f"Native Looper cannot use a separate baseline file for row {index}: "
+                            f"{existing}. Use overwrite_rml=True to regenerate the scan, or "
+                            "optimized to run existing per-point RML files."
+                        )
+                if not columns:
+                    columns = scan_columns(self.rml, params)
+                points.append(self._prepare_point(params, index, rnd))
+                rows.append({"values": [str(value) for value in params.values()]})
+            if points:
+                run_scan(self, points, columns, rows, pbar)
+                incomplete = self._missing_simulations_for_round(rnd)
+                if incomplete:
+                    raise RuntimeError(
+                        f"Native Looper left incomplete points in round {rnd}: {incomplete}"
+                    )
+
     def _execute_simulations(
         self,
         num_workers,
@@ -2037,13 +2089,28 @@ class Simulate:
         registry = tempfile.TemporaryDirectory(prefix="raypyng-workers-")
         try:
             mp_context = self._select_process_pool_context()
-            for round_number in range(self.repeat):
-                self.logger.info(f"Start round {round_number}")
-                missing = set(self._missing_simulations_for_round(round_number))
-                points = self._round_points(
-                    round_number, missing, force, update_reacap_files, update_pbar_for_present, pbar
+            rounds = (
+                self._round_points(
+                    rnd,
+                    set(self._missing_simulations_for_round(rnd)),
+                    force,
+                    update_reacap_files,
+                    update_pbar_for_present,
+                    pbar,
                 )
+                for rnd in range(self.repeat)
+            )
+            fixed_batches = self._worker_mode == "auto"
+            if fixed_batches:
+                # The historical scheduler counts positions across repeat boundaries,
+                # including points already complete when resuming a sweep.
+                rounds = (itertools.chain.from_iterable(rounds),)
+            for points in rounds:
                 while batch := list(itertools.islice(points, self.batch_size)):
+                    if fixed_batches:
+                        batch = [point for point in batch if point is not None]
+                        if not batch:
+                            continue
                     if executor is None:
                         executor = ProcessPoolExecutor(
                             max_workers=num_workers,
@@ -2057,6 +2124,7 @@ class Simulate:
                                     if self.raypyng_analysis
                                     else None
                                 ),
+                                self._worker_mode,
                             ),
                         )
                     self._wait_for_simulation_batch(
@@ -2064,7 +2132,7 @@ class Simulate:
                         batch,
                         executor,
                         pbar,
-                        more_points=points,
+                        more_points=() if fixed_batches else points,
                         progress_directory=registry.name,
                     )
                     if self._executor_has_unfinished_futures:
@@ -2148,8 +2216,11 @@ class Simulate:
                 self._update_simulation_recap_files(params, sim_number)
             if sim_number in missing or force:
                 yield self._prepare_point(params, sim_number, round_number)
-            elif update_present:
-                pbar.update(1)
+            else:
+                if update_present:
+                    pbar.update(1)
+                if self._worker_mode == "auto":
+                    yield None
 
     def _prepare_point(self, params, sim_number, round_number):
         rml_file_path = self._generate_rml_file(sim_number, round_number, params)
@@ -2615,7 +2686,8 @@ def run_rml_func_rayx(parameters):
 class _RayUIWorker:
     """Own one process in this pool worker and retire it between points."""
 
-    def __init__(self, workers, registry=None, analysis_tables=None):
+    def __init__(self, workers, registry=None, analysis_tables=None, mode=None):
+        self.mode = mode
         self.workers = workers
         self.analysis_tables = analysis_tables
         self.postprocess = None
@@ -2672,12 +2744,12 @@ class _RayUIWorker:
 _rayui_worker = None
 
 
-def _initialize_rayui_worker(workers, registry=None, analysis_tables=None):
+def _initialize_rayui_worker(workers, registry=None, analysis_tables=None, mode=None):
     from . import runner
 
     global _rayui_worker
     runner._process_registry = registry
-    _rayui_worker = _RayUIWorker(workers, registry, analysis_tables)
+    _rayui_worker = _RayUIWorker(workers, registry, analysis_tables, mode)
     Finalize(None, _rayui_worker.close, exitpriority=10)
 
 
@@ -2767,7 +2839,7 @@ def run_rml_func(parameters):
         worker.close(graceful=False)
         print(f"ERROR! Got exception while processing {rml_filename}: {e}", flush=True)
         raise
-    if _rayui_worker is None or not worker.within_budget():
+    if _rayui_worker is None or worker.mode == "auto" or not worker.within_budget():
         worker.close()
     et = time.time()
     simulation_duration = et - st
