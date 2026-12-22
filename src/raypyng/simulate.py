@@ -1317,11 +1317,19 @@ class Simulate:
                     "or one of: 'auto', 'optimized', 'rayui', 'max'."
                 )
 
-            cpu_count = os.cpu_count() or 1
+            # os.cpu_count() includes CPUs this process may not be allowed to use.
+            # Starting that many Ray-UI instances at once can starve their command
+            # readers during startup and trigger spurious command IO timeouts.
+            try:
+                cpu_count = len(psutil.Process().cpu_affinity())
+            except (AttributeError, NotImplementedError, psutil.Error):
+                cpu_count = os.cpu_count() or 1
+            cpu_count = max(1, cpu_count)
             available_ram_gb = max(1, int(psutil.virtual_memory().available / (1024**3)))
 
             if mode in {"auto", "optimized"}:
-                return max(1, min(cpu_count, available_ram_gb - 2))
+                startup_budget = max(1, cpu_count - max(1, cpu_count // 4))
+                return max(1, min(startup_budget, available_ram_gb - 2))
             return max(1, min(cpu_count, available_ram_gb))
 
         if not isinstance(multiprocessing, int) or multiprocessing < 1:

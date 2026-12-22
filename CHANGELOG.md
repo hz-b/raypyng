@@ -3,6 +3,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [2.0.0a8] - 22-December-2026
+
+- Ray-UI raw-ray postprocessing now uses the native fixed-grid width, intensity and energy weighting, and divergence angles. Scalar export and beam-waist readers handle native output fields.
+- Experimental Rayx analysis reconstructs symmetric crystal pairs, samples the coincident SI6 screen bundle, and uses intensity weights for energy bandwidth.
+- Sweep scheduling now supports fixed batches (`auto`), rolling workers with process reuse (`optimized`), and the native Ray-UI Looper (`rayui`).
+
+### Earlier changes in the 2.0 alpha series
+
 ### Added
 - RML 2.0 files written by the current RAY-UI development version can be read, edited and written. The same code reads RML 1.x files; there is no version switch.
   - Parameters are found both as direct `<param>` children and inside the chapters `placement`, `opticalSurfaceProperties` and `opticalSourceProperties`. An ID in two places raises `AmbiguousParameterError`.
@@ -31,6 +39,12 @@ All notable changes to this project will be documented in this file.
 - Handle delayed RAY-UI export replies and export paths containing spaces.
 - Read source properties from both legacy and current RAY-UI RML layouts during raw-ray postprocessing.
 - Parse raw-ray CSV units rows correctly and retain numeric postprocessing results.
+
+## [2.0.0a7] - 18-December-2026
+
+### Fixed
+
+- Automatic RAY-UI worker selection respects CPU affinity where available and leaves roughly a quarter of the available CPUs free for startup. With 16 allowed CPUs and sufficient RAM, it selects 12 workers. The `max` mode also respects CPU affinity.
 
 ## [2.0.0] - 3-July-2026
 
