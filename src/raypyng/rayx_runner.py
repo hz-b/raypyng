@@ -1,6 +1,8 @@
 import os
+import secrets
 import shutil
 import tempfile
+import xml.etree.ElementTree as ET
 
 import numpy as np
 import pandas as pd
@@ -145,6 +147,39 @@ def _patch_source_params(rml_path, preserve_flux=False):
         rml.write(rml_path)
 
 
+def _separate_crystal_monitors(rml_path):
+    """Split coincident bundle planes into diagnostic prefixes of the trace."""
+    tree = ET.parse(rml_path)
+    beamline = tree.find(".//beamline")
+    if beamline is None:
+        return {}
+    elements = list(beamline)
+    monitors = {}
+    for bundle, crystal in zip(elements, elements[1:], strict=False):
+        if bundle.get("type") != "ImagePlaneBundle" or crystal.get("type") != "Crystal":
+            continue
+        bundle_center, crystal_center = [
+            [float(el.findtext(f"param[@id='worldPosition']/{axis}", "nan")) for axis in "xyz"]
+            for el in (bundle, crystal)
+        ]
+        if not np.allclose(bundle_center, crystal_center, atol=0.01, rtol=0):
+            continue
+
+        # A bundle at the crystal center may be downstream of the tilted
+        # crystal for part of the footprint. Its sample must not advance
+        # the physical path to the monitor before testing that collision.
+        remaining = list(beamline)
+        following = remaining[remaining.index(bundle) + 1 :]
+        for el in following:
+            beamline.remove(el)
+        monitors[bundle.get("name")] = ET.tostring(tree.getroot(), encoding="utf-8")
+        beamline.remove(bundle)
+        beamline.extend(following)
+    if monitors:
+        tree.write(rml_path, encoding="utf-8", xml_declaration=True)
+    return monitors
+
+
 class RayXAPI:
     """Thin wrapper around rayx that mirrors the RayUIAPI load/trace/export interface."""
 
@@ -154,30 +189,55 @@ class RayXAPI:
         self._beamline = None
         self._rays_df = None
         self._xy_elements = set()
+        self._monitor_prefixes = {}
+        self._monitor_exports = {}
+        self._trace_seed = seed
 
     def load(self, rml_path):
         rayx = _require_rayx()
         # Keep the canonical RML and analysis metadata in their original units.
         # A sibling file preserves relative references to source/material data.
-        with tempfile.NamedTemporaryFile(
-            dir=os.path.dirname(os.path.abspath(rml_path)), suffix=".rml"
-        ) as patched:
+        self._rml_directory = os.path.dirname(os.path.abspath(rml_path))
+        with tempfile.NamedTemporaryFile(dir=self._rml_directory, suffix=".rml") as patched:
             shutil.copyfile(rml_path, patched.name)
             _patch_source_params(patched.name, preserve_flux=self.prepared)
-            self._beamline = rayx.import_beamline(patched.name)
+            self._monitor_prefixes = _separate_crystal_monitors(patched.name)
+            self._set_beamline(rayx.import_beamline(patched.name), rayx)
+        self._rays_df = None
+        self._monitor_exports.clear()
+
+    def _set_beamline(self, beamline, rayx):
+        self._beamline = beamline
         self._xy_elements = {
             element.name
             for element in self._beamline.elements
             if element.designPlane == rayx.DesignPlane.XY
         }
-        self._rays_df = None
 
     def trace(self):
         rayx = _require_rayx()
+        self._monitor_exports.clear()
+        self._trace_seed = self.seed
+        if self._monitor_prefixes and self._trace_seed is None:
+            self._trace_seed = secrets.randbits(32)
         rays = self._beamline.trace(
-            sequential=True, seed=self.seed, device_type=rayx.DeviceType.Cpu
+            sequential=True, seed=self._trace_seed, device_type=rayx.DeviceType.Cpu
         )
         self._rays_df = rayx.rays_to_df(rays)
+
+    def _monitor_outgoing(self, element_name):
+        if self._rays_df is None:
+            raise RuntimeError("Run the Rayx trace before exporting its monitor")
+        if element_name not in self._monitor_exports:
+            rayx = _require_rayx()
+            monitor = RayXAPI(seed=self._trace_seed, prepared=self.prepared)
+            with tempfile.NamedTemporaryFile(dir=self._rml_directory, suffix=".rml") as rml:
+                rml.write(self._monitor_prefixes[element_name])
+                rml.flush()
+                monitor._set_beamline(rayx.import_beamline(rml.name), rayx)
+            monitor.trace()
+            self._monitor_exports[element_name] = monitor.outgoing(element_name)
+        return self._monitor_exports[element_name].copy()
 
     def outgoing(self, element_name, export_type="RawRaysOutgoing"):
         """Return outgoing rays with RayPyNG field names and intensity weights."""
@@ -185,6 +245,9 @@ class RayXAPI:
             raise NotImplementedError(
                 f"RAYX engine only supports RawRaysOutgoing; '{export_type}' is not implemented."
             )
+
+        if element_name in self._monitor_prefixes:
+            return self._monitor_outgoing(element_name)
 
         name_to_idx = {s.name: i for i, s in enumerate(self._beamline.sources)}
         name_to_idx.update(

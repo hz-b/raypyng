@@ -126,8 +126,7 @@ Optional: rayx engine (experimental)
    Results may differ from RAY-UI, particularly for beamlines containing
    diffraction gratings.  Use it for exploratory purposes only and always
    cross-check against a RAY-UI simulation.
-   The current implementation is being retained while parity work is paused.
-   A paired beamline replay with a local Rayx candidate did not establish
+   The paired CDR replay with a local Rayx candidate did not establish
    agreement within the 1% target.
 
 raypyng can optionally use `rayx <https://github.com/hz-b/rayx>`_, a GPU-based

@@ -9,6 +9,12 @@ from the same run to follow a path. Row order is not a ray identity.
 Ray-UI `_RN` serves the same purpose within one native trace. Path IDs from
 different engines, runs, seeds or rounds are independent.
 
+For an image-plane bundle coincident with the following crystal, RayPyNG
+replays the upstream prefix with the main trace's seed when the bundle is
+exported. The physical trace proceeds directly from the upstream optics to
+the crystal. Join the diagnostic bundle and physical trace by ray ID. The
+event sequence numbers in the two traces describe their separate paths.
+
 Three observables matter at each stage.
 
 - **Recorded intersection or interaction.** A Rayx element can record a
@@ -25,9 +31,9 @@ Three observables matter at each stage.
   `_W` in Rayx. In the native exports used here it counts surviving rows.
   The automatic GraxPy or absolute curve correction is applied downstream in
   the analyzed transmission and flux. It does not remove rows or modify
-  raw weights in the CSV. The legacy RayPyNG centroid and FWHM calculations
-  operate on outgoing rows without weighting, so intensity-weighted shape
-  comparisons should use the weights in the raw export.
+  raw weights in the CSV. RayPyNG uses those weights to calculate the
+  FWHM energy bandwidth. The spatial centroid, focus width, and divergence
+  calculations still use outgoing ray rows.
 
 ## Measured examples
 

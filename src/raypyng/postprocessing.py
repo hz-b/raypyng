@@ -139,18 +139,10 @@ class PostProcess:
         sim_index = filename.split("_", 1)[0]
         return int(sim_index) if sim_index.isdigit() else None
 
-    def _extract_fwhm(self, rays: np.array):
-        """Calculate the fwhm of the rays.
-
-        If less than 100 rays are passed check what is the standard deviation of the array.
-        Else, make a histogram and locate the half-maximum crossings with np.where.
-
-        Args:
-            rays (np:array): the energy of the x-rays
-
-        Returns:
-            float: fwhm
-        """
+    def _extract_fwhm(self, rays: np.ndarray, weights: np.ndarray | None = None):
+        """Calculate the histogram FWHM of ray samples, optionally weighted by intensity."""
+        if weights is not None:
+            return self._extract_weighted_fwhm(rays, weights)
         n = rays.shape[0]
         if n < 100:
             return 2 * np.sqrt(2 * np.log(2)) * np.std(rays)
@@ -167,6 +159,62 @@ class PostProcess:
         if fwhm <= 0:
             fwhm = 2 * np.sqrt(2 * np.log(2)) * np.std(rays)
         return fwhm
+
+    def _extract_weighted_fwhm(self, rays, weights):
+        """Measure the FWHM of the intensity spectrum."""
+        weights = np.asarray(weights, dtype=float)
+        if weights.shape != rays.shape or not np.isfinite(weights).all() or (weights < 0).any():
+            raise ValueError("Spectral weights must be finite, nonnegative, and match the rays")
+        positive = weights > 0
+        if not positive.any():
+            return np.nan
+        energies = np.asarray(rays)[positive]
+        weights = weights[positive]
+        if np.all(weights == weights[0]):
+            return self._extract_fwhm(energies)
+
+        weights /= weights.max()
+        total = weights.sum()
+        effective = total**2 / (weights @ weights)
+        if effective >= 100:
+            # Use the central 99.8% of the intensity to set the bin range.
+            # A broad tail of nearly extinguished rays must not set the
+            # bin width for a narrow Bragg or slit-limited peak.
+            order = np.argsort(energies)
+            cdf = np.cumsum(weights[order]) / total
+            lo, hi = np.interp([0.001, 0.999], cdf, energies[order])
+            if hi == lo:
+                return 0.0
+            counts, edges = np.histogram(
+                energies,
+                bins=max(30, int(np.sqrt(effective))),
+                range=(lo, hi),
+                weights=weights,
+            )
+            half = counts.max() / 2
+            above = np.flatnonzero(counts > half)
+            if above.size >= 2:
+                centers = (edges[:-1] + edges[1:]) / 2
+                first, last = above[0], above[-1]
+                lower = (
+                    edges[0]
+                    if first == 0
+                    else np.interp(
+                        half, counts[first - 1 : first + 1], centers[first - 1 : first + 1]
+                    )
+                )
+                upper = (
+                    edges[-1]
+                    if last == counts.size - 1
+                    else np.interp(
+                        half, counts[last : last + 2][::-1], centers[last : last + 2][::-1]
+                    )
+                )
+                return float(upper - lower)
+
+        mean = np.average(energies, weights=weights)
+        sigma = np.sqrt(np.average((energies - mean) ** 2, weights=weights))
+        return 2 * np.sqrt(2 * np.log(2)) * sigma
 
     def _extract_divergence_fwhm(self, direction_component: np.array, dz_component: np.array):
         with np.errstate(divide="ignore", invalid="ignore"):
@@ -371,7 +419,8 @@ class PostProcess:
                 photon_energy=energy,
             )
 
-            bw = self._extract_fwhm(rays[f"{exported_element}_EN"])
+            weights = rays.get(f"{exported_element}_W")
+            bw = self._extract_fwhm(rays[f"{exported_element}_EN"], weights)
             ray_properties.df.loc[0, "Bandwidth"] = bw
             ray_properties.df.loc[0, "HorizontalFocusFWHM"] = self._extract_fwhm(
                 rays[f"{exported_element}_OX"]

@@ -252,6 +252,51 @@ def test_extract_fwhm_uniform(pp):
     assert abs(fwhm - L) / L < 0.05
 
 
+def test_rayx_bandwidth_uses_intensity_from_raw_export(tmp_path, pp):
+    rng = np.random.default_rng(42)
+    peak = rng.normal(1000, 0.2, 30000)
+    tail = rng.uniform(900, 1100, 60000)
+    energies = np.r_[peak, tail]
+    weights = np.r_[np.ones(peak.size), np.full(tail.size, 1e-8)]
+    raw = pd.DataFrame(
+        {
+            "Dipole_EN": energies,
+            "Dipole_W": weights,
+            "Dipole_OX": 0.0,
+            "Dipole_OY": 0.0,
+            "Dipole_DX": 0.0,
+            "Dipole_DY": 0.0,
+            "Dipole_DZ": 1.0,
+        }
+    )
+    with (tmp_path / "0_Dipole-RawRaysOutgoing.csv").open("w") as stream:
+        stream.write("sep=\t\n")
+        raw.to_csv(stream, sep="\t", index=False)
+    pp.postprocess_RawRays(
+        "Dipole",
+        "RawRaysOutgoing",
+        str(tmp_path),
+        "0_",
+        str(_RML),
+        suffix="RawRaysOutgoing",
+    )
+    result = pd.read_csv(tmp_path / "0_Dipole_analyzed_rays_RawRaysOutgoing.dat")
+    assert result.loc[0, "Bandwidth"] == pytest.approx(0.471, rel=0.15)
+    assert result.loc[0, "NumberRaysSurvived"] == pytest.approx(weights.sum())
+
+
+def test_weighted_bandwidth_fallback_and_dark_rays(pp):
+    energies = np.array([10.0, 14.0, 1000.0])
+    weights = np.array([0.75, 0.25, 0.0])
+    assert pp._extract_fwhm(energies, weights) == pytest.approx(
+        2 * np.sqrt(2 * np.log(2)) * np.sqrt(3)
+    )
+    assert pp._extract_fwhm(energies, weights * 1e-250) == pytest.approx(
+        pp._extract_fwhm(energies, weights)
+    )
+    assert np.isnan(pp._extract_fwhm(energies, np.zeros(3)))
+
+
 def test_malformed_export_preserves_raw_file_and_fails(tmp_path, pp):
     raw = tmp_path / "0_Dipole-RawRaysOutgoing.csv"
     raw.write_text("sep=\t\nwrong_column\n1\n")
