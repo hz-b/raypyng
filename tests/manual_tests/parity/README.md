@@ -166,3 +166,13 @@ for output in pilot-confirm qmap-stages-150ev qmap-ideal-150ev; do
     .venv/bin/python "$suite/compare.py" "$suite/output/$output"
 done
 ```
+
+### Postprocessing parity with Ray-UI
+
+Run the same-trace comparison from the repository root with the project environment active.
+
+```bash
+RAYUI_PATH=~/Applications/Ray-UI_stable PYTHONPATH=src python -m pytest -q tests/manual_tests/parity/test_postprocessing.py
+```
+
+The test traces QMAP once with 100,000 source rays, a 1 mm exit slit height and coating losses disabled. It compares Ray-UI's scalar export at the intermediate focus and detector with RayPyNG's analysis of the corresponding outgoing rays. It checks the exact surviving count, the percentage of source rays surviving, and five FWHM values (energy, both positions and both divergence angles). The 5% relative width tolerance is an agreement target. Each fresh trace samples new rays, so a width near the threshold can pass on one run and fail on another. Pytest reports each metric and stage separately.
