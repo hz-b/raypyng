@@ -440,7 +440,7 @@ def reanalyze_overlay_bandwidth(data, run, crystal_reruns):
         csv = folder / "round_0" / f"0_{element}-RawRaysOutgoing.csv"
         energy, weight = f"{element}_EN", f"{element}_W"
         frame = pd.read_csv(csv, sep="\t", skiprows=1, comment="#", usecols=[energy, weight])
-        return pp._extract_fwhm(frame[energy], frame[weight])
+        return pp._extract_rayx_fwhm(frame[energy], frame[weight])
 
     data = data.reset_index(drop=True).copy()
     data["rayx_bandwidth_eV"] = np.nan

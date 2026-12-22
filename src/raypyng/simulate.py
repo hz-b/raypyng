@@ -24,7 +24,7 @@ import psutil
 from tqdm import tqdm
 
 from .helper_functions import RingBuffer
-from .postprocessing import _POINT_SUMMARY_SUFFIX, PostProcess, _PointAnalysis
+from .postprocessing import _POINT_SUMMARY_SUFFIX, PostProcess, _PointAnalysis, _read_rayui_export
 from .recipes import SimulationRecipe
 from .rml import ObjectElement, ParamElement, RMLFile
 from .runner import RayUIAPI, RayUIRunner
@@ -1635,12 +1635,6 @@ class Simulate:
                 f"{formatted}"
             )
 
-    def _read_rayui_analysis_row(self, file_path):
-        """Read one tab-separated RAY-UI analysis export into a single-row DataFrame."""
-        res = pd.read_csv(file_path, sep="\t", skiprows=1)
-        res.columns = [col.replace("#", "").strip() for col in res.columns]
-        return res.loc[:, ~res.columns.str.contains("^Unnamed")]
-
     def _aggregate_rayui_rows(self, rows):
         """Average numeric columns across rounds and keep first non-null text values."""
         concatenated = pd.concat(rows, ignore_index=True)
@@ -1679,7 +1673,7 @@ class Simulate:
                         round_rows = []
                         break
 
-                    round_rows.append(self._read_rayui_analysis_row(rayui_path))
+                    round_rows.append(_read_rayui_export(rayui_path))
 
                 if not round_rows:
                     continue
@@ -1835,7 +1829,7 @@ class Simulate:
             )
 
         definition = {
-            "schema": 1,
+            "schema": 2,
             "beamline": beamline_definition(self.rml._root),
             "independent": independent,
             "dependent": dependent,
@@ -2659,7 +2653,7 @@ def run_rml_func_rayx(parameters):
         api.load(rml_filename)
         api.trace()
         point = (
-            _point_analysis(rml_filename, undulator_table, efficiency)
+            _point_analysis(rml_filename, undulator_table, efficiency, engine="rayx")
             if raypyng_analysis and exports
             else None
         )
@@ -2753,12 +2747,12 @@ def _initialize_rayui_worker(workers, registry=None, analysis_tables=None, mode=
     Finalize(None, _rayui_worker.close, exitpriority=10)
 
 
-def _point_analysis(rml_filename, undulator_table, efficiency):
-    if _rayui_worker is not None and _rayui_worker.postprocess is not None:
+def _point_analysis(rml_filename, undulator_table, efficiency, *, engine="ray-ui"):
+    if engine == "ray-ui" and _rayui_worker is not None and _rayui_worker.postprocess is not None:
         pp = _rayui_worker.postprocess
         undulator_table, efficiency = _rayui_worker.analysis_tables
     else:
-        pp = PostProcess()
+        pp = PostProcess(engine=engine)
         pp._reuse_lookup_tables(undulator_table, efficiency)
     return _PointAnalysis(pp, rml_filename, undulator_table, efficiency)
 
@@ -2791,10 +2785,10 @@ def run_rml_func(parameters):
     worker = _rayui_worker or _RayUIWorker(1)
     try:
         api = worker.start_point(ray_path, hide)
-        probe_streaming = (
-            remove_rawrays
-            and raypyng_analysis
-            and any(params[1] in _STREAMED_RAY_DATASETS for params in exports)
+        # A rounded CSV can move a tied bin across half-height. Prefer the
+        # binary rays for analysis even when the caller also keeps the export.
+        probe_streaming = raypyng_analysis and any(
+            params[1] in _STREAMED_RAY_DATASETS for params in exports
         )
         load = api._load_with_rawdata_probe if probe_streaming else api.load
         if load(rml_filename) is False:
@@ -2809,7 +2803,8 @@ def run_rml_func(parameters):
 
             corrections = grating_corrections(rml_filename, overrides[0], efficiency)
         stream = probe_streaming and api._has_rawdata
-        if not stream:
+        export_to_disk = not stream or not remove_rawrays
+        if export_to_disk:
             for export_params in exports:
                 if api.export(*export_params, timeout=60) is False:
                     raise RuntimeError(f"Ray-UI export failed for {rml_filename}")
@@ -2829,7 +2824,11 @@ def run_rml_func(parameters):
                 raw_array = api._read_raw_array(
                     element, dataset, payload_limit, worker.report_progress
                 )
-            if stream and raw_array is None and api.export(*export_params, timeout=60) is False:
+            if (
+                not export_to_disk
+                and raw_array is None
+                and api.export(*export_params, timeout=60) is False
+            ):
                 raise RuntimeError(f"Ray-UI export failed for {rml_filename}")
             point.analyze(export_params, corrections, remove_rawrays, raw_array)
             del raw_array

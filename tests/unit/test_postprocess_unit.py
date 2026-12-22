@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 from pathlib import Path
 
-from raypyng.postprocessing import PostProcess
+from raypyng.postprocessing import PostProcess, PostProcessAnalyzed
 
 _RML = Path(__file__).parent.parent / "data" / "rml" / "dipole.rml"
 
@@ -218,11 +218,7 @@ def test_calculate_flux_undulator_table_uses_matching_harmonic_only(pp):
 
 
 def test_extract_fwhm_gaussian(pp):
-    """FWHM of a Gaussian sample matches 2.355 * sigma within 15 %.
-
-    The implementation uses a 30-bin histogram; bin quantization alone
-    introduces up to ~7 % error, so we use a generous tolerance here.
-    """
+    """A sampled Gaussian has a width close to 2.355 sigma."""
     rng = np.random.default_rng(42)
     sigma = 2.0
     samples = rng.normal(loc=0.0, scale=sigma, size=50_000)
@@ -232,7 +228,7 @@ def test_extract_fwhm_gaussian(pp):
 
 
 def test_extract_fwhm_few_rays_no_exception(pp):
-    """With fewer than 100 rays the std-based fallback must not raise."""
+    """Sparse samples also have a histogram width."""
     rng = np.random.default_rng(7)
     samples = rng.normal(0.0, 1.0, size=50)
     fwhm = pp._extract_fwhm(samples)
@@ -252,7 +248,8 @@ def test_extract_fwhm_uniform(pp):
     assert abs(fwhm - L) / L < 0.05
 
 
-def test_rayx_bandwidth_uses_intensity_from_raw_export(tmp_path, pp):
+def test_rayx_bandwidth_uses_intensity_from_raw_export(tmp_path):
+    pp = PostProcess(engine="rayx")
     rng = np.random.default_rng(42)
     peak = rng.normal(1000, 0.2, 30000)
     tail = rng.uniform(900, 1100, 60000)
@@ -288,13 +285,13 @@ def test_rayx_bandwidth_uses_intensity_from_raw_export(tmp_path, pp):
 def test_weighted_bandwidth_fallback_and_dark_rays(pp):
     energies = np.array([10.0, 14.0, 1000.0])
     weights = np.array([0.75, 0.25, 0.0])
-    assert pp._extract_fwhm(energies, weights) == pytest.approx(
+    assert pp._extract_rayx_fwhm(energies, weights) == pytest.approx(
         2 * np.sqrt(2 * np.log(2)) * np.sqrt(3)
     )
-    assert pp._extract_fwhm(energies, weights * 1e-250) == pytest.approx(
-        pp._extract_fwhm(energies, weights)
+    assert pp._extract_rayx_fwhm(energies, weights * 1e-250) == pytest.approx(
+        pp._extract_rayx_fwhm(energies, weights)
     )
-    assert np.isnan(pp._extract_fwhm(energies, np.zeros(3)))
+    assert np.isnan(pp._extract_rayx_fwhm(energies, np.zeros(3)))
 
 
 def test_malformed_export_preserves_raw_file_and_fails(tmp_path, pp):
@@ -376,3 +373,78 @@ def test_analysis_write_failure_preserves_raw_and_publishes_no_partial_file(
             remove_rawrays=True,
         )
     assert list(tmp_path.iterdir()) == [raw]
+
+
+def test_interpolated_weighted_width_on_fixed_grid(pp):
+    # Unit bin spacing. Heights 1, 4, 2, 1 at bins 49..52 cross half
+    # height at 49 + 1/3 and 51. The endpoints establish the range.
+    positions = np.array([0, 49.5, 50.5, 51.5, 52.5, 101])
+    assert pp._extract_fwhm(positions, [1, 1, 4, 2, 1, 1]) == pytest.approx(5 / 3)
+    assert pp._extract_fwhm(np.ones(4)) == 0
+
+
+def test_native_scalar_readers_use_headers_and_ignore_units(tmp_path):
+    directory = tmp_path / "round_0"
+    directory.mkdir()
+    (directory / "0_Det-ScalarBeamProperties.csv").write_text(
+        "sep=\t\nDet_outgoing_R\tDet_energyH_width\tDet_intensityH_width_Y\tDet_intensityH_width_X\n"
+        "%\teV\tmm\tmm\n25\t0.4\t0.03\t0.02\n"
+    )
+    (directory / "0_Dipole-ScalarElementProperties.csv").write_text(
+        "sep=\t\nDipole_photonFlux\nph/s\n1000\n"
+    )
+    reader = PostProcessAnalyzed()
+    widths = reader.retrieve_bw_and_focusSize(tmp_path, "Det", 1, 1)
+    np.testing.assert_allclose(widths, [[0.4], [0.02], [0.03]])
+    flux = reader.retrieve_flux_beamline(tmp_path, "Dipole", "Det", 1, current=0.2)
+    np.testing.assert_allclose(flux, [[500], [25], [2000]])
+    np.testing.assert_allclose(
+        reader.retrieve_flux_beamline(tmp_path, "UE", "Det", 1), [25]
+    )
+
+def test_beamwaist_reads_current_ray_units(tmp_path):
+    from raypyng.beamwaist import _trace_element_block
+
+    path = tmp_path / "rays.csv"
+    path.write_text(
+        "sep=\t\nRN\tRS\tRO\tOX\tOY\tOZ\tDX\tDY\tDZ\n"
+        "#\t#\t#\tmm\tmm\tmm\tmm\tmm\tmm\n"
+        + "1\t1\t1\t0\t0\t0\t0\t0\t1\n" * 100
+    )
+    _, x, y = _trace_element_block(0, path, 1, 1, False, 1, 0.1, False)
+    np.testing.assert_array_equal(x.sum(axis=0), [100, 100])
+    np.testing.assert_array_equal(y.sum(axis=0), [100, 100])
+
+
+def test_sparse_qmap_matches_native_scalar_export(tmp_path, pp):
+    # Both files come from one 100-source-ray QMAP trace with 16 detector hits.
+    from shutil import copyfile
+
+    stage = "DetectorAtFocus"
+    exports = Path(__file__).parents[1] / "data/postprocessing/qmap_sparse"
+    raw = exports / f"3_{stage}-RawRaysOutgoing.csv"
+    copyfile(raw, tmp_path / raw.name)
+    pp.postprocess_RawRays(stage, "RawRaysOutgoing", tmp_path, "3_", str(_RML))
+    actual = pd.read_csv(tmp_path / f"3_{stage}_analyzed_rays.dat").iloc[0]
+    native = pd.read_csv(
+        exports / f"3_{stage}-ScalarBeamProperties.csv", sep="\t", skiprows=[0, 2]
+    ).iloc[0]
+    for metric, field in [
+        ("NumberRaysSurvived", "outgoing_NO"),
+        ("Bandwidth", "energyH_width"),
+        ("HorizontalFocusFWHM", "intensityH_width_X"),
+        ("VerticalFocusFWHM", "intensityH_width_Y"),
+        ("HorizontalDivergenceFWHM", "phi_width"),
+        ("VerticalDivergenceFWHM", "psi_width"),
+    ]:
+        assert actual[metric] == pytest.approx(native[f"{stage}_{field}"], rel=1e-6, abs=0)
+
+
+def test_white_band_source_reports_absolute_ev_spread(tmp_path, pp):
+    rml = tmp_path / "absolute-spread.rml"
+    rml.write_text(_RML.read_text().replace(
+        'id="energySpreadUnit" comment="%" enabled="T">1',
+        'id="energySpreadUnit" comment="eV" enabled="T">0',
+    ))
+    assert pp.extract_bw_from_source(rml) == pytest.approx(0.1)
+    assert pp.extract_bw_from_source(_RML) == pytest.approx(1.0)

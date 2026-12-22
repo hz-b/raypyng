@@ -91,10 +91,7 @@ def _patch_source_params(rml_path, preserve_flux=False):
     2. energySpread — rayx ignores energySpreadUnit and treats the field as an
        absolute eV value.  When the unit is "%", we convert the percentage to an
        absolute eV spread so rayx generates the correct energy bandwidth.
-       energySpreadUnit comment is changed to "eV" so that postprocessing's
-       extract_bw_from_source returns NaN (rather than a nonsense value) for the
-       secondary FluxPerMilPerBw* metrics; the primary Bandwidth column is always
-       computed from the actual ray EN FWHM and is unaffected.
+       The energySpreadUnit comment records the new unit for downstream analysis.
     """
     from raypyng.dipole_flux import Dipole as DipoleFlux
     from raypyng.rml import RMLFile

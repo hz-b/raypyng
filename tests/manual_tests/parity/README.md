@@ -166,3 +166,23 @@ for output in pilot-confirm qmap-stages-150ev qmap-ideal-150ev; do
     .venv/bin/python "$suite/compare.py" "$suite/output/$output"
 done
 ```
+
+### Postprocessing parity with Ray-UI
+
+Run the same-trace comparison from the repository root with the project environment active.
+
+```bash
+RAYUI_PATH=~/Applications/Ray-UI_stable PYTHONPATH=src python -m pytest -q tests/manual_tests/parity/test_postprocessing.py
+```
+
+Set `RAYPYNG_PARITY_BINARY=1` on the same command to compare the binary outgoing rays against the native scalar export. This mode requires Ray-UI's `rawdata` support and fails if an array cannot be read in full.
+
+The suite traces each RML under `fixtures/beamlines` once with 100,000 source rays and coating losses disabled. It sets the exit slit height to 1 mm where that slit exists. Pass `-k delixirs`, for example, to run just the DELIXIRS layouts.
+
+For each layout, the two observation stages are the first intermediate image plane (including image-plane bundles), or the exit slit when there is no intermediate plane, and the final detector. RayPyNG reads the outgoing rays from the same trace that produced Ray-UI's scalar export. The checks cover exact surviving count, survival percentage and five FWHM values (energy, both positions and both divergence angles). The relative tolerance is 1e-6 for percentage and widths. The native reference uses Ray-UI's fixed 101-bin analysis grid.
+
+With sparse rays, a bin can land exactly at half-height. Decimal rounding in a saved CSV can then change which crossing sets the width. During a simulation RayPyNG uses the full-precision binary rays when the installed Ray-UI supports them and the payload fits the worker memory limit, including when retaining the CSV.
+
+RayPyNG's horizontal and vertical centers are arithmetic means of ray positions. Ray-UI's histogram center fields describe the binned distribution. Repeat summaries average each round's reported scalar, including its FWHM. The bandwidth-normalized flux columns scale flux by source bandwidth divided by measured FWHM. This gives flux per 0.1% bandwidth when the configured source bandwidth is 0.1% of photon energy. Harmonic flux and diode currents additionally depend on supplied flux and responsivity tables. These quantities have no matching scalar in these comparisons. Use a new simulation name or `force=True` to regenerate saved repeat summaries produced with the previous width calculation.
+
+In the 23-layout run on the local stable Ray-UI installation, 320 of 322 checks passed. Both differences were detector divergence widths from saved AI-XPRESS CSVs. On Si111 in the second hutch, RayPyNG measured 0.014312° vertically and Ray-UI measured 0.015767° (983 rays). On Si311 in the first hutch, the horizontal widths were 0.020238° and 0.020660° respectively (192 rays). Including or excluding bins tied at half-height reproduced both discrepancies. Across three additional traces per affected layout, both divergence widths agreed with Ray-UI on all six binary exports. One of those same traces differed by 14.8% in vertical divergence when read from CSV.
