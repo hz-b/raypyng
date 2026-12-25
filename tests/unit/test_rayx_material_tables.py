@@ -25,3 +25,24 @@ def test_local_rayx_material_tables(tmp_path):
         actual = next(row for row in rows if row[:2] == ['molecule-current', energy])
         expected = next(row for row in rows if row[:2] == ['molecule-correct', energy])
         np.testing.assert_allclose(np.array(actual[2:], dtype=float), np.array(expected[2:], dtype=float), rtol=1e-10)
+
+    # Only the overlap region changes. At 20 eV Palik must still win,
+    # and at 2200 eV the Pt Palik table has already ended.
+    def platinum(path):
+        result = {}
+        for line in path.read_text().splitlines():
+            if line.startswith("platinum,"):
+                _, energy, n, k = line.split(",")
+                result[float(energy)] = complex(float(n), float(k))
+        return result
+
+    palik = platinum(tmp_path / "current.csv")
+    henke = platinum(tmp_path / "henke.csv")
+    assert palik[20] == henke[20]
+    assert palik[2200] == henke[2200]
+    assert palik[650] != henke[650]
+    angle = np.deg2rad(2.00416)
+    normal = np.sqrt(henke[650] ** 2 - np.cos(angle) ** 2)
+    amplitude = (np.sin(angle) - normal) / (np.sin(angle) + normal)
+    attenuation = np.exp(-2 * (2 * np.pi * 650 / 1239.84 * 0.3) ** 2 * np.sin(angle) * normal)
+    assert abs(amplitude * attenuation) ** 2 == pytest.approx(0.63596, abs=0.001)

@@ -259,7 +259,7 @@ def test_rayx_bandwidth_uses_intensity_from_raw_export(tmp_path):
         {
             "Dipole_EN": energies,
             "Dipole_W": weights,
-            "Dipole_OX": 0.0,
+            "Dipole_OX": np.where(weights == 1, 0.0, 10.0),
             "Dipole_OY": 0.0,
             "Dipole_DX": 0.0,
             "Dipole_DY": 0.0,
@@ -276,8 +276,14 @@ def test_rayx_bandwidth_uses_intensity_from_raw_export(tmp_path):
         "0_",
         str(_RML),
         suffix="RawRaysOutgoing",
+        efficiency=pd.DataFrame({"Energy[eV]": [1000.0], "Efficiency": [0.25]}),
     )
     result = pd.read_csv(tmp_path / "0_Dipole_analyzed_rays_RawRaysOutgoing.dat")
+    assert result.loc[0, "RawRayCount"] == len(raw)
+    assert result.loc[0, "EquivalentRaysSurvived"] == pytest.approx(weights.sum() * 0.25)
+    assert result.loc[0, "HorizontalCenter"] == pytest.approx(
+        np.average(raw.Dipole_OX, weights=weights)
+    )
     assert result.loc[0, "Bandwidth"] == pytest.approx(0.471, rel=0.15)
     assert result.loc[0, "NumberRaysSurvived"] == pytest.approx(weights.sum())
 

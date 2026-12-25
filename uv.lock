@@ -404,7 +404,7 @@ wheels = [
 
 [[package]]
 name = "graxpy"
-version = "0.6.3"
+version = "0.6.4rc2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "matplotlib", marker = "python_full_version < '3.14'" },
@@ -417,9 +417,9 @@ dependencies = [
     { name = "tqdm", marker = "python_full_version < '3.14'" },
     { name = "xrt", marker = "python_full_version < '3.14'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/07/3b/853128b3c26e032beb287ab6b8197f89920732b29557e290cb36cf423e77/graxpy-0.6.3.tar.gz", hash = "sha256:c373ed34cfdeba0a5291f753a1ca3388c6ad2361ce8dc04da673f28992fe6062", size = 3017838, upload-time = "2026-11-24T13:14:32.988Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/7c/47/8f90c25fd0810f8f5acdb650bcdcec0fed1caa5ca0301cd29f592e409fed/graxpy-0.6.4rc2.tar.gz", hash = "sha256:c2d7a0df89f1729fe44cf279da964d0877d61a85b3c983ebc0d7b976fc3b2df1", size = 3161675, upload-time = "2026-12-23T08:05:59.724Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/5c/f5/c4e02fc30bec85d84ccb423dedbf95036dfe3ab20c09bdfaa9ec1a93d283/graxpy-0.6.3-py3-none-any.whl", hash = "sha256:bf59b698f6ce8be347bdba8caae31986bf9a38eda4f72060d6c6f5572d21b996", size = 3164265, upload-time = "2026-11-24T13:14:31.363Z" },
+    { url = "https://files.pythonhosted.org/packages/d5/6f/cf0e5ee994ea14bca6ce735e2e3249657eabf212f8916fce59755272852a/graxpy-0.6.4rc2-py3-none-any.whl", hash = "sha256:a19955d56f6c418913affb2a1b3364ae5eb4f6c721ee27d714a22493ebb83bd5", size = 3312802, upload-time = "2026-12-23T08:05:56.244Z" },
 ]
 
 [[package]]
@@ -1336,7 +1336,7 @@ rayx = [
 [package.metadata]
 requires-dist = [
     { name = "black", marker = "extra == 'dev'", specifier = ">=24.3.0" },
-    { name = "graxpy", marker = "python_full_version < '3.14' and extra == 'rayx'", specifier = ">=0.6.3" },
+    { name = "graxpy", marker = "python_full_version < '3.14' and extra == 'rayx'", specifier = ">=0.6.4rc2" },
     { name = "joblib", specifier = ">=1.1.0" },
     { name = "matplotlib", specifier = ">=3.5.1" },
     { name = "myst-parser", marker = "extra == 'docs'", specifier = ">=2.0" },

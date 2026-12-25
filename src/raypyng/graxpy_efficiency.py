@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 from dataclasses import asdict, dataclass, replace
 from functools import lru_cache
@@ -9,17 +10,20 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from pprint import pformat
 
+import numpy as np
 import pandas as pd
 
 from .rml import RMLFile
 
-CONVERGENCE_POLICY = (1, 1e-4, 0.01, 96, 5)
+_VLS_POSITIONS = 11
+CONVERGENCE_POLICY = (2, 1e-4, 0.01, 96, 5)
 _CSV_COLUMNS = [
     "grating_name",
     "energy_ev",
     "grazing_angle_deg",
     "line_density_l_per_mm",
     "density_model",
+    "rayx_henke_materials",
     "diffraction_order",
     "efficiency_p",
     "graxpy_version",
@@ -57,7 +61,7 @@ def _is_grating(element):
 
 def _param(element, key):
     param = getattr(element, key, None)
-    if param is None or param.enabled == "F":
+    if param is None or getattr(param, "enabled", None) == "F":
         return None
     return str(param.cdata).strip() or None
 
@@ -79,7 +83,38 @@ def _positive(value):
     return value > 0
 
 
-def _read_grating(element, energy_ev):
+def _henke_bracket(directory, symbol, energy, density, mass):
+    """Use the same two Henke n,k samples as RayX, including near absorption edges."""
+    if not density or not mass or energy < 30 or not symbol.isalpha():
+        return None
+    path = directory / (symbol.lower() + ".nff")
+    if not path.is_file():
+        return None
+    rows = np.loadtxt(path, skiprows=1, ndmin=2)
+    if len(rows) < 2 or not rows[0, 0] <= energy <= rows[-1, 0]:
+        return None
+    # Match the native binary search, including which side of an edge is selected.
+    lo, hi = 0, len(rows) - 1
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if energy < rows[mid, 0]:
+            hi = mid
+        else:
+            lo = mid
+    e, f1, f2 = rows[[lo, hi]].T
+    if e[0] >= e[1] or (f1 == -9999).any():
+        return None
+    # RayX Material.cpp converts f1/f2 at the nodes before interpolation.
+    factor = 415.252 * density / (mass * e**2)
+    return tuple(tuple(col.tolist()) for col in (e, factor * f1, factor * f2))
+
+
+def _table_args(symbol, bracket):
+    digest = hashlib.sha256(repr(bracket).encode()).hexdigest()[:16]
+    return (f"rayx-{symbol}-{digest}", symbol, "RayX Henke", "user")
+
+
+def _read_grating(element, energy_ev, henke_dir=None):
     if element["type"].replace(" ", "").casefold() != "planegrating":
         raise ValueError(f"unsupported grating type {element['type']!r}")
     if energy_ev is None or not math.isfinite(energy_ev) or energy_ev <= 0:
@@ -128,7 +163,7 @@ def _read_grating(element, energy_ev):
         name=element["name"],
         profile_type=profile_type,
         period_lpermm=period,
-        density_model="vls_reference_density" if spacing == "1" else "constant_density",
+        density_model="vls_uniform_aperture" if spacing == "1" else "constant_density",
         alpha_deg=alpha,
         diffraction_order=order,
         substrate_material=substrate,
@@ -145,6 +180,25 @@ def _read_grating(element, energy_ev):
         roughness_sigma_nm=roughness or None,
         energy_ev=energy_ev,
     )
+    if henke_dir is not None:
+        for key, suffix in (
+            ("substrate", "Substrate"),
+            ("layer", "Coating1" if coating else "Substrate"),
+        ):
+            bracket = _henke_bracket(
+                henke_dir,
+                params[key + "_material"],
+                energy_ev,
+                params[key + "_density"],
+                _number(element, "atomicWeight" + suffix, default=0, valid=_positive),
+            )
+            if bracket:
+                params[key + "_material_table"] = bracket
+    if spacing == "1":
+        params["vls_length_mm"] = _number(element, "totalLength", valid=_positive)
+        params["vls_coefficients"] = tuple(
+            _number(element, f"vlsParameter{i}", default=0.0) for i in range(1, 7)
+        )
     if profile_type == "laminar":
         params.update(
             depth_nm=_number(element, "grooveDepth", valid=_positive),
@@ -164,7 +218,7 @@ def _read_grating(element, energy_ev):
     return params
 
 
-def read_grating_params(rml_path: str | Path, *, skip=()) -> list[dict]:
+def read_grating_params(rml_path: str | Path, *, skip=(), henke_dir=None) -> list[dict]:
     """Read supported profiles from the exact RML prepared for this Rayx point."""
     elements = list(RMLFile(str(rml_path)).beamline.objects())
     sources = [element for element in elements if hasattr(element, "numberRays")]
@@ -175,8 +229,15 @@ def read_grating_params(rml_path: str | Path, *, skip=()) -> list[dict]:
     gratings = []
     for element in elements:
         if _is_grating(element) and element["name"] not in skip:
+            # Ray-UI's 100% reflectivity mode traces diffraction geometry
+            # while disabling the groove-efficiency calculation.
+            if _param(element, "reflectivityType") == "0" and _param(element, "fullEfficiency") in (
+                None,
+                "0",
+            ):
+                continue
             try:
-                gratings.append(_read_grating(element, energy))
+                gratings.append(_read_grating(element, energy, henke_dir))
             except ValueError as exc:
                 raise ValueError(
                     f"{rml_path}: grating {element['name']!r}: {exc}. {_OPT_OUT}"
@@ -316,7 +377,12 @@ def _solve_cached(
         constructor, grating_args = _grating_arguments(params, settings)
         for key in ("substrate_material", "layer_material"):
             value = grating_args[key]
-            if isinstance(value, tuple):
+            bracket = params.get(key + "_table")
+            if bracket:
+                symbol = value[0]
+                table = grax.OpticalTable(*_table_args(symbol, bracket), *map(np.asarray, bracket))
+                grating_args[key] = grax.MaterialSpec(symbol, table=table)
+            elif isinstance(value, tuple):
                 grating_args[key] = grax.MaterialSpec(value[0], density_g_cm3=value[1])
         if not params["layer_thickness_nm"]:
             grating_args["coating_stack"] = grax.BareStack(
@@ -332,7 +398,24 @@ def _solve_cached(
             raise
         if getattr(grating, "period_lpermm", params["period_lpermm"]) != params["period_lpermm"]:
             raise ValueError(f"GraxPy changed lineDensity {params['period_lpermm']}")
-        result = grax.run_simulation(grating=grating, **_solver_arguments(params, settings))
+        solver_args = _solver_arguments(params, settings)
+        if "vls_coefficients" in params:
+            if not hasattr(grax, "VLS"):
+                raise ValueError("VLS efficiency requires GraxPy 0.6.4rc2 or later")
+            law = grax.VLS.from_ray_standard(
+                params["period_lpermm"], params["vls_length_mm"], *params["vls_coefficients"]
+            )
+            positions, weights = law.samples(
+                "integrated", illumination="uniform", count=_VLS_POSITIONS
+            )
+            return math.fsum(
+                weight
+                * _selected_efficiency(
+                    grax.run_simulation(grating=law.at_position(grating, x), **solver_args), order
+                )
+                for x, weight in zip(positions, weights, strict=True)
+            )
+        result = grax.run_simulation(grating=grating, **solver_args)
         return _selected_efficiency(result, order)
 
     settings, eta = _converge(evaluate, initial, fixed)
@@ -342,6 +425,15 @@ def _solve_cached(
         grazing_angle_deg=args["grazing_angle_deg"],
         line_density_l_per_mm=params["period_lpermm"],
         density_model=params["density_model"],
+        rayx_henke_materials=",".join(
+            sorted(
+                {
+                    params[key]
+                    for key in ("substrate_material", "layer_material")
+                    if params.get(key + "_table")
+                }
+            )
+        ),
         diffraction_order=order,
         efficiency_p=eta,
         graxpy_version=grax_version,
@@ -350,7 +442,8 @@ def _solve_cached(
         **asdict(settings),
         z_sampling=args["solver_options"]["z_sampling"],
         convergence="integration_checked" if len(fixed) == 3 else "converged",
-        solve_count=evaluate.cache_info().misses,
+        solve_count=evaluate.cache_info().misses
+        * (_VLS_POSITIONS if "vls_coefficients" in params else 1),
     )
 
 
@@ -377,7 +470,9 @@ def _compute(rml_path, params, fourier_orders=None, x_resolution_nm=None, z_reso
     try:
         grax = _require_graxpy()
         if not hasattr(grax, "NeviereOptions"):
-            raise ImportError('Install GraxPy 0.6.3 or later with: pip install -U "raypyng[rayx]"')
+            raise ImportError(
+                'Install GraxPy 0.6.4rc2 or later with: pip install -U "raypyng[rayx]"'
+            )
     except ImportError as exc:
         names = ", ".join(grating["name"] for grating in params)
         raise ImportError(f"{rml_path}: grating {names}: {exc}. {_OPT_OUT}") from exc
@@ -407,9 +502,14 @@ def export_efficiencies(
 ):
     """Solve the point and build cumulative incoming and outgoing corrections."""
     factors = dict(overrides or {})
-    params = (
-        read_grating_params(rml_path, skip=factors) if factors else read_grating_params(rml_path)
-    )
+    try:
+        import rayx
+    except ImportError:
+        rayx = None
+    options = {"skip": factors} if factors else {}
+    if getattr(rayx, "material_priority", None) == "henke":
+        options["henke_dir"] = Path(rayx.get_info()["module_path"]) / "share/RAYX/Data/nff"
+    params = read_grating_params(rml_path, **options)
     if not params and not factors and required:
         raise ValueError(f"No grating for requested efficiency in {rml_path}. {_OPT_OUT}")
     if params:
@@ -482,7 +582,7 @@ def write_grating_snippet(rml_path, grating_params_list, results):
     """Write a standalone GraxPy reproduction using the accepted settings."""
     rml_path = Path(rml_path)
     out_path = rml_path.with_name(f"{rml_path.stem}_graxpy_snippet.py")
-    lines = ["import grax", ""]
+    lines = ["import grax", "import numpy as np", ""]
     for params in grating_params_list:
         name = params["name"]
         result = results[name]
@@ -498,7 +598,16 @@ def write_grating_snippet(rml_path, grating_params_list, results):
         )
         for key in ("substrate_material", "layer_material"):
             value = grating_args[key]
-            if isinstance(value, tuple):
+            bracket = params.get(key + "_table")
+            if bracket:
+                args = _table_args(value[0], bracket)
+                lines.extend(
+                    [
+                        f"table = grax.OpticalTable(*{args!r}, *map(np.asarray, {bracket!r}))",
+                        f"grating_args[{key!r}] = grax.MaterialSpec({value[0]!r}, table=table)",
+                    ]
+                )
+            elif isinstance(value, tuple):
                 lines.append(
                     f"grating_args[{key!r}] = grax.MaterialSpec("
                     f"{value[0]!r}, density_g_cm3={value[1]!r})"
@@ -508,16 +617,32 @@ def write_grating_snippet(rml_path, grating_params_list, results):
                 'grating_args["coating_stack"] = grax.BareStack('
                 'substrate_material=grating_args["substrate_material"])'
             )
-        lines.extend(
-            [
-                f"grating = grax.{constructor}(**grating_args)",
-                f"result = grax.run_simulation(grating=grating, **{pformat(solver_args)})",
-                f"order = {params['diffraction_order']!r}",
-                "efficiency = result.efficiency_all[result.orders == order].item()",
-                f"print({name!r}, max(0.0, efficiency))",
-                "",
-            ]
-        )
+        lines.append(f"grating = grax.{constructor}(**grating_args)")
+        lines.append(f"solver_args = {pformat(solver_args)}")
+        lines.append(f"order = {params['diffraction_order']!r}")
+        if "vls_coefficients" in params:
+            lines.extend(
+                [
+                    f"law = grax.VLS.from_ray_standard({params['period_lpermm']!r}, "
+                    f"{params['vls_length_mm']!r}, *{params['vls_coefficients']!r})",
+                    'positions, weights = law.samples("integrated", illumination="uniform", '
+                    f"count={_VLS_POSITIONS})",
+                    "efficiency = 0.0",
+                    "for x, weight in zip(positions, weights, strict=True):",
+                    "    result = grax.run_simulation(grating=law.at_position(grating, x), "
+                    "**solver_args)",
+                    "    efficiency += weight * max(0.0, "
+                    "result.efficiency_all[result.orders == order].item())",
+                ]
+            )
+        else:
+            lines.extend(
+                [
+                    "result = grax.run_simulation(grating=grating, **solver_args)",
+                    "efficiency = result.efficiency_all[result.orders == order].item()",
+                ]
+            )
+        lines.extend([f"print({name!r}, max(0.0, efficiency))", ""])
     out_path.write_text("\n".join(lines), encoding="utf-8")
     return out_path
 

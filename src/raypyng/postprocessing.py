@@ -78,6 +78,8 @@ class RayProperties:
             for additional_column in additional_columns:
                 self.columns.append(additional_column)
 
+        self.columns.extend(["RawRayCount", "EquivalentRaysSurvived"])
+
         if input is not None:
             self.df = pd.DataFrame(input, columns=self.columns)
         elif filename is not None:
@@ -495,8 +497,16 @@ class PostProcess:
             psi = np.degrees(elevation)
             ray_properties.df.loc[0, "HorizontalDivergenceFWHM"] = self._extract_fwhm(phi, weights)
             ray_properties.df.loc[0, "VerticalDivergenceFWHM"] = self._extract_fwhm(psi, weights)
-            ray_properties.df.loc[0, "HorizontalCenter"] = np.mean(rays[f"{exported_element}_OX"])
-            ray_properties.df.loc[0, "VerticalCenter"] = np.mean(rays[f"{exported_element}_OY"])
+            # RayX retains partially attenuated paths. Use the same weights
+            # as the spot histogram, including when a whole beam is dark.
+            center_weights = rays.get(f"{exported_element}_W")
+            for axis, coord in (("Horizontal", "OX"), ("Vertical", "OY")):
+                values = rays[f"{exported_element}_{coord}"]
+                ray_properties.df.loc[0, f"{axis}Center"] = (
+                    np.average(values, weights=center_weights)
+                    if center_weights is None or center_weights.sum() > 0
+                    else np.nan
+                )
             if undulator_table is None:
                 photon_flux = (
                     source_photon_flux / 100 * ray_properties.df.loc[0, "PercentageRaysSurvived"]
@@ -547,6 +557,13 @@ class PostProcess:
                     ray_properties.df.loc[0, f"GaAsPCurrentAmp{harmonic}"] = (
                         self.gaasp_diode.convert_photons_to_amp(energy, photon_flux)
                     )
+
+        # Preserve NumberRaysSurvived before external efficiency corrections.
+        # Transmission already includes these factors, exactly once.
+        ray_properties.df.loc[0, "RawRayCount"] = len(rays)
+        ray_properties.df.loc[0, "EquivalentRaysSurvived"] = (
+            ray_properties.df.loc[0, "PercentageRaysSurvived"] * source_n_rays / 100
+        )
 
         if summary_rows is not None:
             # Feed the exact same CSV tokens to the repeat reducer as legacy summaries.

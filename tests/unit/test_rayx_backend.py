@@ -79,21 +79,20 @@ def test_rayx_csv_preserves_stage_independent_path_id(tmp_path):
     assert detector.Detector_W.tolist() == pytest.approx([0.25])
 
 
-def test_failed_preparation_restores_requested_rays(tmp_path, monkeypatch):
-    from pathlib import Path
-    from shutil import copyfile
-    from raypyng import runner
-    from raypyng.rml import RMLFile
-    from raypyng.rayx_runner import _rayui_update_rml
-    path = tmp_path / 'point.rml'
-    copyfile(Path(__file__).parents[1] / 'manual_tests/rayx_comparison/test_dipole.rml', path)
-    before = RMLFile(str(path)).beamline.Dipole.numberRays.cdata
-    def fail(**kwargs):
-        raise RuntimeError('cannot start RAY-UI')
-    monkeypatch.setattr(runner, 'RayUIRunner', fail)
-    with pytest.raises(RuntimeError, match='cannot start'):
-        _rayui_update_rml(str(path))
-    assert RMLFile(str(path)).beamline.Dipole.numberRays.cdata == before
+def test_failed_preparation_preserves_input(tmp_path, monkeypatch):
+    import sys
+    from raypyng.rayx_runner import _resolve_rayx_rml
+
+    path = tmp_path / "point.rml"
+    path.write_text("<invalid/>")
+
+    def fail(filename):
+        raise ValueError("invalid geometry")
+
+    monkeypatch.setitem(sys.modules, "rayx", SimpleNamespace(resolve_rml=fail))
+    with pytest.raises(ValueError, match="invalid geometry"):
+        _resolve_rayx_rml(path)
+    assert path.read_text() == "<invalid/>"
 
 
 def test_xy_design_plane_restores_position_and_direction_axes():
@@ -138,3 +137,72 @@ def test_real_engine_xy_planes_match_design_axes():
         assert out[f'{element.name}_OY'].tolist() == expected.position_z.tolist()
         assert out[f'{element.name}_DY'].tolist() == expected.direction_z.tolist()
         assert out[f'{element.name}_DZ'].tolist() == expected.direction_y.tolist()
+
+
+def test_rayx_import_copy_flattens_resolved_frames_and_uses_central_count(tmp_path):
+    import xml.etree.ElementTree as ET
+
+    from raypyng.rayx_runner import _flatten_rayx_import_chapters
+
+    path = tmp_path / "import.rml"
+    path.write_text(
+        '<lab><tracing><param id="numberRays">500000</param></tracing><beamline>'
+        '<object name="SU"><opticalSourceProperties><param id="photonEnergy">300</param>'
+        '</opticalSourceProperties><param id="numberRays">1</param></object>'
+        '<object name="PG"><placement><param id="worldXdirection" enabled="F">'
+        '<x>0.5</x></param></placement><opticalSurfaceProperties>'
+        '<param id="orderDiffraction">1</param></opticalSurfaceProperties></object>'
+        '</beamline></lab>'
+    )
+    _flatten_rayx_import_chapters(path)
+    source, pg = ET.parse(path).findall("./beamline/object")
+    assert [p.text for p in source.findall("param[@id='numberRays']")] == ["500000"]
+    assert source.findtext("param[@id='photonEnergy']") == "300"
+    assert pg.findtext("param[@id='worldXdirection']/x") == "0.5"
+    assert pg.findtext("param[@id='orderDiffraction']") == "1"
+    assert pg.find("param[@id='numberRays']") is None
+
+
+def test_native_default_never_starts_rayui(tmp_path, monkeypatch):
+    from pathlib import Path
+    from raypyng import runner, simulate, rayx_runner
+
+    def blocked(*args, **kwargs):
+        pytest.fail("RAYX started Ray-UI")
+
+    monkeypatch.setattr(runner.RayUIRunner, "run", blocked)
+    path = Path(__file__).parents[1] / "data/rml/dipole.rml"
+    sim = simulate.Simulate(str(path), engine="rayx")
+    assert sim.rayx_prepare == "native"
+    events = []
+    monkeypatch.setattr(rayx_runner, "_resolve_rayx_rml", lambda f: events.append("resolve"))
+    monkeypatch.setattr(rayx_runner, "RayXAPI", lambda **kw: SimpleNamespace(
+        load=lambda f: events.append("load"), trace=lambda: events.append("trace")
+    ))
+    point = (str(tmp_path / "test.rml"), False, False, False, None, False,
+             None, None, False, None, None, None, 42, sim.rayx_prepare)
+    simulate.run_rml_func_rayx((point, []))
+    assert events == ["resolve", "load", "trace"]
+    with pytest.raises(ValueError, match="rayx_prepare"):
+        simulate.Simulate(str(path), engine="rayx", rayx_prepare="ray-ui")
+
+
+@pytest.mark.parametrize("operation", ["run", "rml_list"])
+def test_incompatible_native_build_fails_before_setup(monkeypatch, operation):
+    import sys
+    from pathlib import Path
+    from raypyng import Simulate
+    from raypyng.rayx_runner import _require_rayx
+
+    old = SimpleNamespace(
+        get_info=lambda: dict(version="0.4.5.post6", cpp_module="/old/core.so",
+                              material_priority="henke"),
+        resolve_rml=None,
+    )
+    monkeypatch.setitem(sys.modules, "rayx", old)
+    sim = Simulate(str(Path(__file__).parents[1] / "data/rml/dipole.rml"), engine="rayx")
+    monkeypatch.setattr(sim, "_setup_simulation_environment",
+                        lambda *a: pytest.fail("started an incompatible run"))
+    with pytest.raises(RuntimeError, match=r"resolve_rml.*post6.*henke.*old/core.so.*PYTHONPATH"):
+        getattr(sim, operation)()
+    assert _require_rayx(native=False) is old

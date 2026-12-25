@@ -129,7 +129,7 @@ Optional: rayx engine (experimental)
    The paired CDR replay with a local Rayx candidate did not establish
    agreement within the 1% target.
 
-raypyng can optionally use `rayx <https://github.com/hz-b/rayx>`_, a GPU-based
+raypyng can optionally use `rayx <https://github.com/hz-b/rayx>`_, a CPU or GPU
 ray-tracing engine, as an alternative simulation backend.  The rayx engine and
 the grating-efficiency library `graxpy <https://pypi.org/project/graxpy/>`_ are
 both installed with:
@@ -138,20 +138,58 @@ both installed with:
 
    pip install "raypyng[rayx]"
 
-rayx itself must also be installed separately following its own installation
-instructions.  Once rayx is available, you can switch the engine by passing
+For native geometry, install the matching local RAYX build after the extras.
+Run the check below with the same interpreter and ``PYTHONPATH`` as the launcher.
+Local builds with the same base version can expose different APIs and material
+priorities. For native preparation RayPyNG checks for a callable resolver
+before setting up a scan or generating RML files. An incompatible build
+raises an error with the loaded module path. Check for older build directories
+ahead of the virtual environment on ``PYTHONPATH``.
+
+.. code-block:: bash
+
+   python -c 'import rayx; print(rayx.get_info()); assert callable(getattr(rayx, "resolve_rml", None))'
+
+Switch the engine by passing
 ``engine="rayx"`` to :class:`~raypyng.Simulate`:
 
 .. code-block:: python
 
    sim = Simulate('beamline.rml', hide=True, engine='rayx')
 
+RayPyNG uses the CPU backend. Check the installed extension and available devices
+with ``python -c 'import rayx; print(rayx.get_info()["cpp_module"], rayx.list_devices())'``.
+For a parallel macOS build, install Homebrew's ``libomp`` and follow the CPU build
+instructions in the local ``rayx-python/README.md``. Keep libomp installed at runtime.
+
+.. code-block:: python
+
+   sim.run(multiprocessing="optimized")              # automatic CPU budget
+   sim.run(multiprocessing=2, rayx_threads=4)        # needs at least eight CPUs
+   sim.run(multiprocessing=1, rayx_threads=1)        # one thread
+
+With ``CpuParallel``, each worker gets the available CPU count divided by the
+maximum number of concurrent workers, rounded down. The thread count stays
+fixed while the optimized scheduler adjusts the number of active points.
+An explicit ``rayx_threads`` reduces the automatic worker limit if needed.
+Explicit worker and thread counts that together exceed CPU capacity raise
+``ValueError``. With ``CpuSerial``, each worker traces on one thread and an
+explicit request for more threads raises ``ValueError``.
+
+After a threaded trace, RayPyNG starts fresh worker interpreters. This adds
+startup time for small scans. A single-thread worker can use the existing
+macOS pool when the parent is idle and has never traced. RAYX simulations never launch Ray-UI.
+The default ``rayx_prepare="native"`` requires a RAYX extension with ``resolve_rml``.
+Use ``rayx_prepare="direct"`` only for already resolved geometry.
+
 For Rayx runs, Raypyng automatically detects gratings in the prepared RML.
 It uses GraxPy's Nevière solver for plane blazed and laminar gratings with a
 bare substrate or one coating. For standard RAY VLS gratings the efficiency
-model uses the nominal line density at the reference footprint. Rayx still
-uses the variable line-spacing law for diffraction. This feature requires Python
-3.12 or 3.13 and GraxPy 0.6.3 or later.
+model averages the selected order over 11 GraxPy VLS quadrature positions,
+assuming uniform parallel illumination across the full grating length. It uses
+the six prepared RAY Standard coefficients and the nominal incidence angle.
+The actual beam footprint can differ from this uniform aperture. This feature requires Python
+3.12 or 3.13. VLS efficiency requires GraxPy 0.6.4rc2 or later.
 
 Raypyng computes the nominal efficiency for p polarization at each point's
 source energy and grating incidence angle. It checks convergence of the

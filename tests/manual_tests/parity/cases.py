@@ -42,3 +42,15 @@ def entries():
                 base / "cdr_vls_refocus" / "simulation_performance.py",
                 ["--phase", "both"],
             )
+
+
+def cdr_curve(table, energy):
+    """Match the CDR producer's np.interp endpoint policy on a private copy."""
+    import pandas as pd
+
+    curve = table.sort_values("Energy[eV]")
+    if curve["Energy[eV]"].iloc[0] <= energy <= curve["Energy[eV]"].iloc[-1]:
+        return table
+    index = 0 if energy < curve["Energy[eV]"].iloc[0] else -1
+    endpoint = curve.iloc[[index]].assign(**{"Energy[eV]": energy})
+    return pd.concat([curve, endpoint], ignore_index=True).sort_values("Energy[eV]")

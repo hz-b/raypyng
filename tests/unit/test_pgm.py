@@ -296,3 +296,17 @@ def test_qmap_rejects_nonphysical_constant_deviation_without_writing():
     ):
         update_pgm(rml, "M2", "PG", energy_eV=100)
     assert rml.xml() == before
+
+
+def test_sx700_inclined_exit_preserves_diffraction_angles():
+    rml = RMLFile(str(FIXTURE))
+    rml.beamline.PG.premirrorMountPsi0.cdata = "-1.2"
+    g = update_pgm(rml, "PremirrorM2", "PG", energy_eV=2200, line_density=500, cff=1.6)
+    assert g.angles.mirror_grazing_deg == pytest.approx(0.8156534311609676)
+    assert g.distance_mirror_grating_mm == pytest.approx(
+        float(rml.beamline.PG.pimpaleY0.cdata) / math.sin(math.radians(2 * 0.8156534311609676))
+    )
+    incident = g.grating_position - g.mirror_position
+    incident /= np.linalg.norm(incident)
+    tangent = g.grating_orientation[:, 2]
+    assert np.dot(incident, tangent) == pytest.approx(math.cos(math.radians(1.0889012253)))

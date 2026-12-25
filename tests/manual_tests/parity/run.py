@@ -16,7 +16,7 @@ import sys
 import time
 import traceback
 
-from cases import FIXTURES, TOP
+from cases import FIXTURES, TOP, cdr_curve
 from workload import distinct_points, frozen_selection, load, parameter_name
 
 
@@ -148,14 +148,20 @@ def run_point(sim, point, folder, args, index):
     sim.repeat = 1
     sim.path = str(folder)
     sim.graxpy_efficiency = False if args.mode == "ideal-grating" else None
-    if args.mode == "native-vs-grax" and sim.efficiency is not None:
+    if sim.efficiency is not None and (
+        args.mode == "native-vs-grax" or (args.mode == "normal-cdr" and args.engine == "rayx")
+    ):
         (grating,) = [
             el
             for el in sim.rml.beamline.objects()
             if "grating" in el["type"].casefold()
         ]
         # These particular producer tables are absolute grating efficiencies.
-        sim.grating_efficiency_overrides = {grating["name"]: sim.efficiency}
+        curve = sim.efficiency
+        if args.mode == "normal-cdr":
+            energy = next(float(v) for p, v in point.items() if p["id"] == "photonEnergy")
+            curve = cdr_curve(curve, energy)
+        sim.grating_efficiency_overrides = {grating["name"]: curve}
         sim._efficiency = None
     if args.mode == "ideal-grating":
         sim._efficiency = None
@@ -250,7 +256,7 @@ def environment(args):
         "ray_ui_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
         "workers": args.workers,
         "rayx_device": "CPU",
-        "rayx_prepare": "ray-ui",
+        "rayx_prepare": "native",
         "thread_env": {
             key: os.environ.get(key)
             for key in (
@@ -328,14 +334,16 @@ def main():
     )
     parser.add_argument("--output", type=Path, default=TOP / "output" / "primary")
     parser.add_argument(
-        "--ray-path", type=Path, default=Path.home() / "Applications/Ray-UI_stable"
+        "--ray-path", type=Path, default=Path.home() / "Applications/Ray-UI"
     )
     parser.add_argument(
         "--mode",
-        choices=("native-vs-grax", "ideal-grating", "as-configured"),
+        choices=("native-vs-grax", "ideal-grating", "as-configured", "normal-cdr"),
         default="native-vs-grax",
     )
     args = parser.parse_args()
+    if args.mode == "normal-cdr" and args.ray_path.name == "Ray-UI_stable":
+        parser.error("normal-cdr requires --ray-path pointing to normal Ray-UI")
     args.output = args.output.resolve()
     configs = load(FIXTURES, args.match)
     if not configs:
