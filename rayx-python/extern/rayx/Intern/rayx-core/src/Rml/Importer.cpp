@@ -1,6 +1,8 @@
 #include "Importer.h"
 
 #include <cstring>
+#include <fstream>
+#include <cmath>
 #include <memory>
 #include <rapidxml.hpp>
 #include <sstream>
@@ -160,22 +162,16 @@ void handleObjectCollection(rapidxml::xml_node<>* collection, Group& group, cons
 // This is the central function to load RML files.
 Beamline importBeamline(const std::filesystem::path& filepath) {
     RAYX_PROFILE_FUNCTION_STDOUT();
-    // first implementation: stringstreams are slow; this might need
-    // optimization
-    RAYX_VERB << "import beamline file: " << filepath << "";
+    std::ifstream in(filepath, std::ios::binary);
+    return importText({std::istreambuf_iterator<char>(in), {}}, filepath);
+}
 
-    // load the RML file to a string.
-    std::ifstream t(filepath);
-    std::stringstream buffer;
-    buffer << t.rdbuf();
-    std::string test = buffer.str();
-
-    if (test.empty()) { RAYX_EXIT << "error: could not open beamline file! (or it was just empty)"; }
-
-    // load the RML string into the rapid XML parser library.
-    std::vector<char> cstr(test.c_str(), test.c_str() + test.size() + 1);
+Beamline importText(std::string text, const std::filesystem::path& filepath) {
     rapidxml::xml_document<> doc;
-    doc.parse<0>(cstr.data());
+    doc.parse<0>(text.data());
+    auto lab = doc.first_node("lab");
+    if (!lab || !lab->first_node("version") || !lab->first_node("beamline"))
+        throw std::invalid_argument("Invalid RML file: " + filepath.string());
 
     RAYX_VERB << "RML Version: " << doc.first_node("lab")->first_node("version")->value();
     rapidxml::xml_node<>* xml_beamline = doc.first_node("lab")->first_node("beamline");
@@ -188,6 +184,90 @@ Beamline importBeamline(const std::filesystem::path& filepath) {
     handleObjectCollection(xml_beamline, root, filepath);
 
     return root;
+}
+
+
+GeometrySession::GeometrySession(const std::filesystem::path& path, const std::string& mode)
+    : origin(std::filesystem::absolute(path)), automatic(mode == "auto"), manual(mode == "manual") {
+    if (!automatic && !manual && mode != "legacy") throw std::invalid_argument("Expected legacy, manual or auto geometry");
+    std::ifstream file(origin, std::ios::binary);
+    if (!file) throw std::invalid_argument("Cannot open " + origin.string());
+    authored.assign(std::istreambuf_iterator<char>(file), {});
+    resolved = automatic ? resolveText(authored) : authored;
+    line = importText(resolved, origin);
+    initial = !automatic;
+    if (automatic) last = observe();
+}
+
+Parameters GeometrySession::observe() const {
+    Parameters values;
+    for (auto src : line.getSources()) {
+        if (src->m_elementParameters.hasKey("energy")) values[{src->getName(), "photonEnergy"}] = src->getEnergy();
+        values[{src->getName(), "numberRays"}] = src->getNumberOfRays();
+    }
+    for (auto el : line.getElements()) {
+        auto name = el->getName();
+        auto has = [&](const char* key) { return el->m_elementParameters.hasKey(key); };
+        if (has("lineDensity")) values[{name,"lineDensity"}] = el->getLineDensity();
+        if (has("distancePreceding")) values[{name,"distancePreceding"}] = el->getDistancePreceding();
+        if (has("grazingIncAngle")) values[{name,"grazingIncAngle"}] = el->getGrazingIncAngle().toDeg().deg;
+        if (has("AzimuthalAngle")) values[{name,"azimuthalAngle"}] = el->getAzimuthalAngle().toDeg().deg;
+        if (has("OrderDiffraction")) values[{name,"orderDiffraction"}] = el->getOrderOfDiffraction();
+        if (has("entranceArmLength")) values[{name,"entranceArmLength"}] = el->getEntranceArmLength();
+        if (has("exitArmLength")) values[{name,"exitArmLength"}] = el->getExitArmLength();
+    }
+    return values;
+}
+
+void GeometrySession::collect() {
+    if (!automatic) return;
+    auto current = observe();
+    for (const auto& [key, value] : current) {
+        if (last.contains(key) && value != last.at(key)) pending[key] = value;
+    }
+    last = std::move(current);
+}
+
+void GeometrySession::setEnergy(double value) {
+    if (line.numSources() != 1) throw std::invalid_argument("Expected one photon source");
+    setParameter(line.getSources().front()->getName(), "photonEnergy", value);
+}
+
+void GeometrySession::setParameter(const std::string& name, const std::string& key, double value) {
+    if (manual) throw std::invalid_argument("Automatic setter disabled in manual geometry mode");
+    if (!std::isfinite(value) || (key == "photonEnergy" && value <= 0))
+        throw std::invalid_argument("Invalid " + key);
+    if (!automatic) { last = observe(); automatic = true; }
+    collect();
+    auto id = std::make_pair(name, key);
+    if (!initial && !pending.contains(id) && last.contains(id) && last.at(id) == value) return;
+    pending[id] = value;
+}
+
+bool GeometrySession::dirty() {
+    collect();
+    return automatic && (initial || !pending.empty());
+}
+
+void GeometrySession::update() {
+    if (!dirty()) return;
+    auto candidate = inputs;
+    for (const auto& [key,value] : pending) candidate[key] = value;
+    auto text = resolveText(authored, candidate);
+    auto next = importText(text, origin);
+    // Keep references held by Python alive. Only numeric edits are allowed,
+    // so the tree topology and parent pointers remain unchanged.
+    for (size_t i = 0; i < line.numObjects(); ++i) {
+        auto dst = line.findNodeByObjectId(i);
+        auto src = next.findNodeByObjectId(i);
+        if (src->isSource()) *static_cast<DesignSource*>(dst) = std::move(*static_cast<DesignSource*>(src));
+        else *static_cast<DesignElement*>(dst) = std::move(*static_cast<DesignElement*>(src));
+    }
+    resolved = std::move(text);
+    inputs = std::move(candidate);
+    pending.clear();
+    last = observe();
+    initial = false;
 }
 
 }  // namespace rayx

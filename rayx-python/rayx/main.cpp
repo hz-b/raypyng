@@ -564,12 +564,21 @@ NB_MODULE(core, m) {
             "source_id", [](rayx::Rays& rays) { return to_numpy(rays.source_id); }, py::rv_policy::reference_internal)
         .def_prop_ro("event_type", [](rayx::Rays& rays) { return to_numpy(rays.event_type); }, py::rv_policy::reference_internal);
 
-    py::class_<rayx::Beamline>(m, "Beamline")
-        .def_prop_ro("elements", &rayx::Beamline::getElements)
-        .def_prop_ro("sources", &rayx::Beamline::getSources)
+    using Session = rayx::GeometrySession;
+    py::class_<Session>(m, "Beamline")
+        .def("set_photon_energy", &Session::setEnergy, py::arg("energy_eV"))
+        .def("set_parameter", &Session::setParameter, py::arg("element"), py::arg("parameter"), py::arg("value"))
+        .def("update_geometry", &Session::update)
+        .def("to_rml", &Session::rml)
+        .def_prop_ro("geometry_dirty", &Session::dirty)
+        .def_prop_ro("geometry_mode", &Session::mode)
+        .def_prop_ro("elements", [](Session& s) { s.update(); return s.line.getElements(); }, py::rv_policy::reference_internal)
+        .def_prop_ro("sources", [](Session& s) { s.update(); return s.line.getSources(); }, py::rv_policy::reference_internal)
         .def("trace",
-             [](rayx::Beamline& bl, bool sequential, std::optional<uint32_t> seed, std::optional<int> max_events,
+             [](Session& session, bool sequential, std::optional<uint32_t> seed, std::optional<int> max_events,
                 std::optional<int> device_index, rayx::DeviceConfig::DeviceType device_type, std::optional<int> threads) {
+                 session.update();
+                 auto& bl = session.line;
                  TraceThreads scope(threads);
                  traceStarted = true;
                  // Seed the RNG: a given seed yields deterministic results, otherwise the seed is derived from system time.
@@ -614,7 +623,9 @@ NB_MODULE(core, m) {
              "available device is chosen automatically.\n"
              "device_type: restrict device selection to a device class (DeviceType.Cpu, DeviceType.Gpu, or DeviceType.All; "
              "default All).")
-        .def("__getitem__", [](rayx::Beamline& bl, const std::string& name) {
+        .def("__getitem__", [](Session& session, const std::string& name) {
+            session.update();
+            auto& bl = session.line;
             for (auto element : bl.getElements()) {
                 if (element->getName() == name) {
                     return py::cast(element);
@@ -629,7 +640,7 @@ NB_MODULE(core, m) {
         });
 
     m.def("resolve_rml", [](std::string path) { return rayx::resolveRml(path); }, "Resolve beamline geometry and return RML without modifying the input.", py::arg("path"));
-    m.def("import_beamline", [](std::string path) { return rayx::importBeamline(path); }, "Import a beamline from an RML file", py::arg("path"));
+    m.def("import_beamline", [](std::string path, std::string mode) { return Session(path, mode); }, "Import a beamline from an RML file", py::arg("path"), py::arg("geometry") = "legacy");
 
     m.def(
         "list_devices",

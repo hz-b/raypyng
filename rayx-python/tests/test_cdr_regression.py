@@ -68,3 +68,52 @@ def test_seeded_cpu_reference(index, tmp_path):
         other = trace(bl, threads=count)
         for col in df:
             np.testing.assert_allclose(df[col], other[col], rtol=1e-12, atol=1e-12, err_msg=col)
+
+
+@pytest.mark.parametrize("index,energies", [("001", (500, 3500)), ("073", (300, 2200)), ("088", (10000, 30000))])
+def test_live_scan(index, energies, tmp_path):
+    path = fixture_path(tmp_path, index, 256)
+    original = path.read_bytes()
+    bl = rayx.import_beamline(str(path))
+    assert bl.geometry_mode == "legacy"
+    source = bl.sources[0]
+    downstream = bl.elements[-1]
+    for energy in (*energies, energies[0]):
+        bl.set_photon_energy(energy)
+        assert bl.geometry_dirty
+        result = trace(bl)
+        assert source.energy == energy
+        assert not bl.geometry_dirty
+        assert downstream is bl.elements[-1]
+        root = ET.fromstring(original)
+        root.find(".//param[@id='photonEnergy']").text = str(energy)
+        other = tmp_path / "fresh.rml"
+        ET.ElementTree(root).write(other, encoding="utf-8")
+        other.write_text(rayx.resolve_rml(str(other)))
+        assert frames(ET.fromstring(bl.to_rml())) == frames(ET.parse(other))
+        np.testing.assert_allclose(result, trace(rayx.import_beamline(str(other))))
+        bl.set_photon_energy(energy)
+        assert not bl.geometry_dirty
+    assert path.read_bytes() == original
+    source.energy = energies[-1]
+    assert bl.geometry_dirty
+    bl.update_geometry()
+    assert source.energy == energies[-1]
+
+
+def test_manual_and_failed_update(tmp_path):
+    path = fixture_path(tmp_path, "001")
+    manual = rayx.import_beamline(str(path), geometry="manual")
+    with pytest.raises(ValueError):
+        manual.set_photon_energy(1200)
+    bl = rayx.import_beamline(str(path), geometry="auto")
+    mirror = bl["M2"]
+    z = mirror.position.z
+    bl.set_parameter("PG", "cFactor", 1)
+    with pytest.raises(ValueError):
+        trace(bl)
+    assert bl.geometry_dirty and mirror.position.z == z
+    bl.set_parameter("PG", "cFactor", 3)
+    bl.update_geometry()
+    assert mirror.position.z != z
+    assert not bl.geometry_dirty

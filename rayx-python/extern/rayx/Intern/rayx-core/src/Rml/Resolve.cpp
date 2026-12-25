@@ -43,6 +43,7 @@ struct Object {
     double get(const char* key, double fallback=0) const {
         auto p=param(key);
         if(!p) return fallback;
+        if (auto edit = edits.find(p->value()); edit != edits.end()) return std::stod(edit->second.second);
         char* end=nullptr;
         double v=std::strtod(p->value(),&end);
         if(end==p->value() || !std::isfinite(v)) throw std::invalid_argument(name+": invalid "+key);
@@ -255,6 +256,10 @@ std::string resolveRml(const std::filesystem::path& path){
     std::ifstream in(path,std::ios::binary);
     if(!in) throw std::invalid_argument("Cannot open "+path.string());
     std::string text((std::istreambuf_iterator<char>(in)),{});
+    return resolveText(std::move(text));
+}
+
+std::string resolveText(std::string text, const Parameters& updates){
     rapidxml::xml_document<> doc;
     doc.parse<rapidxml::parse_non_destructive>(text.data());
     auto lab=doc.first_node("lab");
@@ -264,8 +269,21 @@ std::string resolveRml(const std::filesystem::path& path){
     std::vector<Object> objects;
     for(auto n=line->first_node("object");n;n=n->next_sibling("object")) objects.emplace_back(n,edits);
     if(objects.empty()) throw std::invalid_argument("No RML objects");
+    for (const auto& [id, value] : updates) {
+        auto& [name,key] = id;
+        Node* param = nullptr;
+        for (auto& obj : objects) if (obj.name == name) {
+            if (param) throw std::invalid_argument("Ambiguous object " + name);
+            param = obj.param(key.c_str());
+        }
+        if (!param || !param->value_size() || param->first_node("x"))
+            throw std::invalid_argument("Unknown scalar parameter " + name + "." + key);
+        if (!std::isfinite(value)) throw std::invalid_argument("Invalid value for " + key);
+        objects.front().write(param, value);
+    }
     auto& source=objects.front();
     Beam beam{source.vector("worldPosition"),{source.vector("worldXdirection"),source.vector("worldYdirection"),source.vector("worldZdirection")},source.get("photonEnergy")};
+    if (!(beam.energy > 0)) throw std::invalid_argument("Expected positive photonEnergy");
     for(size_t i=1;i<objects.size();i++){
         auto& o=objects[i];
         if(o.type=="Plane Mirror" && o.get("systemMount")==1){
