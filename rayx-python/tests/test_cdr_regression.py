@@ -184,3 +184,32 @@ def test_crystal_variants_import_and_trace(index, tmp_path):
     rays = trace(bl, record_objects=["Dipole", "CR1"])
     assert (rays.event_type == 1).sum() == 500
     assert np.isfinite(rays.energy).all()
+
+
+def test_development_chapters_and_shared_ray_count(tmp_path):
+    path = fixture_path(tmp_path, "001", 500)
+    root = ET.parse(path).getroot()
+    root.find("version").text = "2.0"
+    tracing = ET.Element("tracing")
+    root.insert(1, tracing)
+    source = root.find(".//object")
+    count = source.find("param[@id='numberRays']")
+    source.remove(count)
+    tracing.append(count)
+    for obj in root.iter("object"):
+        props = ET.SubElement(obj, "opticalSourceProperties" if obj is source else "opticalSurfaceProperties")
+        for param in obj.findall("param"):
+            obj.remove(param)
+            props.append(param)
+    ET.ElementTree(root).write(path)
+    bl = rayx.import_beamline(str(path), geometry="auto")
+    assert bl.sources[0].numberOfRays == 500
+    with pytest.raises(ValueError):
+        bl.set_parameter(source.get("name"), "numberRays", 1.5)
+    bl.set_parameter(source.get("name"), "numberRays", 77)
+    bl.set_photon_energy(1200)
+    saved = ET.fromstring(bl.to_rml())
+    assert saved.find("tracing/param").text == "77"
+    assert saved.find(".//opticalSourceProperties/param[@id='photonEnergy']").text == "1200"
+    assert bl.sources[0].numberOfRays == 77
+    assert len(trace(bl)) >= 77

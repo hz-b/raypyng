@@ -389,6 +389,10 @@ std::string resolveText(std::string text, const Parameters& updates){
     };
     collect(collect,line);
     if(objects.empty()) throw std::invalid_argument("No RML objects");
+    if (auto tracing = lab->first_node("tracing")) {
+        for (auto p = tracing->first_node("param"); p; p = p->next_sibling("param"))
+            if (attr(p, "id") == "numberRays") objects.front().params["numberRays"] = p;
+    }
     for (const auto& [id, value] : updates) {
         auto& [name,key] = id;
         Node* param = nullptr;

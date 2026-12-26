@@ -681,7 +681,7 @@ NB_MODULE(core, m) {
                 }
             }
             throw std::runtime_error("No element or source with name '" + name + "' found in beamline.");
-        });
+        }, py::keep_alive<0, 1>());
 
     m.def("resolve_rml", [](std::string path) { return rayx::resolveRml(path); }, "Resolve beamline geometry and return RML without modifying the input.", py::arg("path"));
     m.def("import_beamline", [](std::string path, std::string mode) { return Session(path, mode); }, "Import a beamline from an RML file", py::arg("path"), py::arg("geometry") = "legacy");

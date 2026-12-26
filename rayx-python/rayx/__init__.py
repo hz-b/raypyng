@@ -43,4 +43,4 @@ def get_info():
 from .data import *
 
 __name__ = "rayx"
-__all__ = ['get_info', 'rays_to_df']
+__all__ = ['get_info', 'rays_to_df', 'import_beamline', 'resolve_rml', 'Beamline']

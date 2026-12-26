@@ -176,6 +176,32 @@ Beamline importText(std::string text, const std::filesystem::path& filepath) {
     RAYX_VERB << "RML Version: " << doc.first_node("lab")->first_node("version")->value();
     rapidxml::xml_node<>* xml_beamline = doc.first_node("lab")->first_node("beamline");
 
+    // Flatten Development chapters only in the parser's disposable DOM.
+    // The session keeps the original layout for subsequent edits and export.
+    using Node = rapidxml::xml_node<>;
+    Node* rays = nullptr;
+    if (auto tracing = lab->first_node("tracing")) {
+        for (auto p = tracing->first_node("param"); p; p = p->next_sibling("param")) {
+            auto id = p->first_attribute("id");
+            if (id && std::string_view(id->value()) == "numberRays") rays = p;
+        }
+    }
+    auto flatten = [&](auto&& recurse, Node* parent) -> void {
+        for (auto obj = parent->first_node(); obj; obj = obj->next_sibling()) {
+            if (std::string_view(obj->name()) == "group") recurse(recurse, obj);
+            if (std::string_view(obj->name()) != "object") continue;
+            bool source = obj->first_node("opticalSourceProperties") != nullptr;
+            for (auto section = obj->first_node(); section; section = section->next_sibling()) {
+                if (std::string_view(section->name()) == "param") continue;
+                while (auto param = section->first_node("param")) {
+                    section->remove_node(param);
+                    obj->append_node(param);
+                }
+            }
+            if (source && rays) obj->prepend_node(doc.clone_node(rays));
+        }
+    };
+    flatten(flatten, xml_beamline);
     Group root;
 
     // go through all objects of the file, and parse them.
@@ -237,6 +263,8 @@ void GeometrySession::setParameter(const std::string& name, const std::string& k
     if (manual) throw std::invalid_argument("Automatic setter disabled in manual geometry mode");
     if (!std::isfinite(value) || (key == "photonEnergy" && value <= 0))
         throw std::invalid_argument("Invalid " + key);
+    if (key == "numberRays" && (value < 1 || value > 2147483647 || value != std::trunc(value)))
+        throw std::invalid_argument("Expected a positive integer ray count");
     if (!automatic) { last = observe(); automatic = true; }
     collect();
     auto id = std::make_pair(name, key);
