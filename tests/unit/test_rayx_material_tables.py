@@ -13,6 +13,13 @@ def test_local_rayx_material_tables(tmp_path):
     engine = root / 'rayx-python/extern/rayx'
     if not shutil.which('clang++') or not (engine / 'Intern/rayx-core/src').is_dir():
         pytest.skip('Requires clang++ and the optional populated RayX checkout')
+    # A clang++ executable can be present without compatible standard headers.
+    probe = subprocess.run(
+        ['clang++', '-std=c++23', '-x', 'c++', '-fsyntax-only', '-'],
+        input='#include <vector>\n', text=True, capture_output=True,
+    )
+    if probe.returncode:
+        pytest.skip(f'C++23 standard library unavailable: {probe.stderr[:500]}')
     subprocess.run([sys.executable, str(root / 'tests/manual_tests/rayx_comparison/diagnose_optics.py'),
                     '--engine-root', str(engine), '--output', str(tmp_path)], check=True)
     rows = [line.split(',') for line in (tmp_path / 'current.csv').read_text().splitlines()]

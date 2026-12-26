@@ -126,6 +126,7 @@ def test_invalid_update_is_atomic():
 
 
 def test_simulate_prepares_each_scan_point_without_mutating_template(tmp_path):
+    pytest.importorskip("rayx")
     sim = Simulate(str(FIXTURE), engine="rayx")
     sim.params = [{sim.rml.beamline.Dipole.photonEnergy: [200, 2200]}]
     sim.path = str(tmp_path)
@@ -203,6 +204,7 @@ def test_rayui_file_generation_keeps_native_geometry_preparation(tmp_path):
 
 
 def test_rayx_updates_all_pgm_scan_inputs_automatically(tmp_path):
+    pytest.importorskip("rayx")
     sim = Simulate(str(FIXTURE), engine="rayx")
     b = sim.rml.beamline
     sim.params = [
@@ -230,6 +232,7 @@ def test_rayx_updates_all_pgm_scan_inputs_automatically(tmp_path):
 
 
 def test_cached_rayx_input_is_reconfigured(tmp_path):
+    pytest.importorskip("rayx")
     sim = Simulate(str(FIXTURE), engine="rayx")
     sim.params = [{sim.rml.beamline.Dipole.photonEnergy: [200]}]
     sim.path = str(tmp_path)

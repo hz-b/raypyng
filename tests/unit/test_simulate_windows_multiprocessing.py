@@ -500,7 +500,7 @@ def test_stalled_pool_is_retired_before_more_work_is_submitted(sim, monkeypatch)
 
 
 def test_named_worker_counts(sim, monkeypatch):
-    monkeypatch.setattr(simulate_module.os, "cpu_count", lambda: 8)
+    monkeypatch.setattr(simulate_module, "_allowed_cpus", lambda: 8)
     monkeypatch.setattr(
         simulate_module.psutil, "virtual_memory", lambda: SimpleNamespace(available=6 * 1024**3)
     )
