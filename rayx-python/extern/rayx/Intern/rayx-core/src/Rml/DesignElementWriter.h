@@ -62,6 +62,8 @@ void getImageplane(xml::Parser parser, DesignElement* de) {
     setAllMandatory(parser, de, DesignPlane::XY);
     de->setCurvatureType(CurvatureType::Plane);
     de->setBehaviourType(BehaviourType::ImagePlane);
+    if (parser.node->first_attribute("rayxPassiveMonitor"))
+        de->m_elementParameters["passiveMonitor"] = true;
 }
 
 void getAperture(xml::Parser parser, DesignElement* de) {

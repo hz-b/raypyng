@@ -52,6 +52,7 @@ struct BehaviourTypes {
         static constexpr int capacity=32;
         int shape=-1;
         bool negative=false;
+        bool passiveMonitor=false;
         int count=0;
         double width=0, height=0;
         double x[capacity]{},y[capacity]{};

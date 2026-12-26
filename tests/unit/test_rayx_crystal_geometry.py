@@ -126,3 +126,28 @@ def test_only_coincident_bundle_is_exported_from_a_trace_prefix(tmp_path, shift_
         prefix = ET.fromstring(prefixes["ImagePlaneBundle"])
         assert prefix.find(".//object[@type='ImagePlaneBundle']") is not None
         assert prefix.find(".//object[@name='CR1']") is None
+
+
+def test_passive_bundle_matches_prefix_without_changing_detector(tmp_path, monkeypatch):
+    from raypyng.rayx_runner import RayXAPI
+    import pandas as pd
+
+    rayx = pytest.importorskip("rayx")
+    if not getattr(rayx, "passive_monitors", False):
+        pytest.skip("Needs native passive monitors")
+    tree = ET.parse(next(FIXTURES.rglob("AI-XPRESS_Si111_1st_hutch.rml")))
+    tree.find(".//param[@id='numberRays']").text = "4096"
+    path = tmp_path / "passive.rml"
+    tree.write(path, encoding="utf-8")
+    path.write_text(rayx.resolve_rml(str(path)))
+    targets = ["ImagePlaneBundle", "CR1", "CR2", "DetectorAtFocus"]
+    def collect(passive):
+        monkeypatch.setattr(rayx, "passive_monitors", passive)
+        api = RayXAPI(seed=105, threads=1)
+        api.load(str(path))
+        assert bool(api._monitor_prefixes) != passive
+        api.trace(record_objects=targets)
+        return [api.outgoing(name) for name in targets]
+    for old, new in zip(collect(False), collect(True), strict=True):
+        assert len(old) > 0
+        pd.testing.assert_frame_equal(old, new, check_exact=True)

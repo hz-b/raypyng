@@ -142,7 +142,7 @@ def _flatten_rayx_import_chapters(path):
         tree.write(path, encoding="utf-8")
 
 
-def _separate_crystal_monitors(rml_path):
+def _separate_crystal_monitors(rml_path, *, passive=False):
     """Split coincident bundle planes into diagnostic prefixes of the trace."""
     tree = ET.parse(rml_path)
     beamline = tree.find(".//beamline")
@@ -150,6 +150,7 @@ def _separate_crystal_monitors(rml_path):
         return {}
     elements = list(beamline)
     monitors = {}
+    changed = False
     for bundle, crystal in zip(elements, elements[1:], strict=False):
         if bundle.get("type") != "ImagePlaneBundle" or crystal.get("type") != "Crystal":
             continue
@@ -163,6 +164,10 @@ def _separate_crystal_monitors(rml_path):
         # A bundle at the crystal center may be downstream of the tilted
         # crystal for part of the footprint. Its sample must not advance
         # the physical path to the monitor before testing that collision.
+        changed = True
+        if passive:
+            bundle.set("rayxPassiveMonitor", "1")
+            continue
         remaining = list(beamline)
         following = remaining[remaining.index(bundle) + 1 :]
         for el in following:
@@ -170,7 +175,7 @@ def _separate_crystal_monitors(rml_path):
         monitors[bundle.get("name")] = ET.tostring(tree.getroot(), encoding="utf-8")
         beamline.remove(bundle)
         beamline.extend(following)
-    if monitors:
+    if changed:
         tree.write(rml_path, encoding="utf-8", xml_declaration=True)
     return monitors
 
@@ -199,7 +204,9 @@ class RayXAPI:
             shutil.copyfile(rml_path, patched.name)
             _patch_source_params(patched.name, preserve_flux=self.prepared)
             _flatten_rayx_import_chapters(patched.name)
-            self._monitor_prefixes = _separate_crystal_monitors(patched.name)
+            self._monitor_prefixes = _separate_crystal_monitors(
+                patched.name, passive=getattr(rayx, "passive_monitors", False)
+            )
             self._set_beamline(rayx.import_beamline(patched.name), rayx)
         self._rays_df = None
         self._monitor_exports.clear()

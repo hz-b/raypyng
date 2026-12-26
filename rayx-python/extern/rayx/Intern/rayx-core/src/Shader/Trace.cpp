@@ -30,6 +30,31 @@ void traceSequential(const int gid, const ConstState& __restrict constState, Mut
         if (isRayTerminated(ray.event_type)) break;
 
         const auto& element = constState.elements[elementIndex];
+        // Sample a diagnostic bundle independently. Its plane can be behind
+        // the next tilted crystal, so never advance the physical ray to it.
+        if (element.m_behaviour.is<Behaviour::ImagePlane>() &&
+            element.m_behaviour.get<Behaviour::ImagePlane>().passiveMonitor) {
+            const int id = constState.numSources + elementIndex;
+            if (!constState.objectRecordMask[id]) continue;
+            detail::Ray sample{ray.position, ray.direction, ray.energy, ray.optical_path_length,
+                               ray.electric_field, Rand(ray.rand.counter), ray.path_id, ray.path_event_id,
+                               ray.order, id, ray.source_id, EventType::HitElement};
+            rayMatrixMult(constState.objectTransforms[id].m_inTrans, sample.position, sample.direction, sample.electric_field);
+            auto origin = sample.position;
+            if (ray.event_type == EventType::HitElement && glm::abs(origin.y) <= 1e-8 && glm::abs(sample.direction.y) > 1e-8)
+                origin.y = 0;
+            auto hit = findCollisionInElementCoords(origin, sample.direction, element, sample.rand);
+            if (hit) {
+                double distance = glm::length(sample.position - hit->hitpoint);
+                sample.optical_path_length += distance;
+                sample.electric_field = advanceElectricField(sample.electric_field, energyToWaveLength(sample.energy), distance);
+                sample.position = hit->hitpoint;
+                behave(sample, *hit, element, constState.materialIndices, constState.materialTable);
+                storeRay(getRecordIndex(gid, slot++, constState.outputEventsGridStride), mutableState.storedFlags,
+                         mutableState.events, sample, constState.objectRecordMask, id, constState.attrRecordMask);
+            }
+            continue;
+        }
 
         rayMatrixMult(constState.objectTransforms[elementIndex + constState.numSources].m_inTrans, ray.position, ray.direction, ray.electric_field);
 

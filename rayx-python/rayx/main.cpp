@@ -565,6 +565,7 @@ NB_MODULE(core, m) {
         .def_prop_ro("event_type", [](rayx::Rays& rays) { return to_numpy(rays.event_type); }, py::rv_policy::reference_internal);
 
     m.attr("selective_recording") = true;
+    m.attr("passive_monitors") = true;
     using Session = rayx::GeometrySession;
     py::class_<Session>(m, "Beamline")
         .def("set_photon_energy", &Session::setEnergy, py::arg("energy_eV"))

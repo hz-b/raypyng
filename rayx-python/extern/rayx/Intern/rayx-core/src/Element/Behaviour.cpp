@@ -39,7 +39,9 @@ Behaviour makeBehaviour(const DesignElement& dele) {
         case BehaviourType::Foil:
             return makeFoil(dele);
         default:
-            return Behaviour::ImagePlane{};
+            Behaviour::ImagePlane plane{};
+            plane.passiveMonitor = dele.m_elementParameters.hasKey("passiveMonitor");
+            return plane;
     }
 }
 
