@@ -95,6 +95,7 @@ struct GenRays {
         const auto platformHost = alpaka::PlatformCpu{};
         const auto devHost      = alpaka::getDevByIdx(platformHost, 0);
 
+        m_sourceStates.clear();
         m_startRayIndex = 0;
 
         auto rayListSourcesIndex = 0;

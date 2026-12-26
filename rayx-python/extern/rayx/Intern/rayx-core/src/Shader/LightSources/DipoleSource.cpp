@@ -122,6 +122,40 @@ double dipoleBessel(double hnue, double zeta) {
     return result;
 }
 
+#if !defined(__CUDA_ARCH__)
+// Both fractional orders use the same quadrature nodes and exponential.
+// Retain the original stopping criterion independently for each sum.
+static std::array<double, 2> dipolePair(double zeta) {
+    constexpr double h = 0.1;
+    static const auto nodes = [] {
+        std::array<std::array<double, 3>, 160> table{};
+        for (size_t i = 1; i < table.size(); ++i) {
+            auto factor = [i](double order) {
+                double x = 0.1 * i * order;
+                return (exp(x) + exp(-x)) / 2.0;
+            };
+            table[i] = {factor(1), factor(1.0 / 3), factor(2.0 / 3)};
+        }
+        return table;
+    }();
+    double initial = h / 2.0 * exp(-zeta);
+    std::array<double, 2> result{initial, initial};
+    bool active[2] = {true, true};
+    for (size_t i = 1; i < nodes.size(); ++i) {
+        const auto& node = nodes[i];
+        if (zeta * node[0] > 225) return result;
+        double weight = h * exp(-zeta * node[0]);
+        for (int j = 0; j < 2; ++j) if (active[j]) {
+            double term = weight * node[j+1];
+            result[j] += term;
+            active[j] = term > result[j] / 1e6;
+        }
+        if (!active[0] && !active[1]) return result;
+    }
+    return {dipoleBessel(1.0/3, zeta), dipoleBessel(2.0/3, zeta)};
+}
+#endif
+
 RAYX_FN_ACC
 glm::dvec4 getStokesSyn(double energy, double psi1, double psi2, double electronEnergy, double criticalEnergy,
                         ElectronEnergyOrientation electronEnergyOrientation) {
@@ -129,8 +163,7 @@ glm::dvec4 getStokesSyn(double energy, double psi1, double psi2, double electron
 
     double gamma = fabs(electronEnergy) * 1957;  // getFactorElectronEnergy
     double y0    = energy / criticalEnergy / 1000.0;
-    double xnue1 = 1.0 / 3.0;
-    double xnue2 = 2.0 / 3.0;
+
 
     double dpsi = (psi2 - psi1) / 101.0;
     double psi  = psi1 + dpsi / 2.0;
@@ -145,8 +178,12 @@ glm::dvec4 getStokesSyn(double energy, double psi1, double psi2, double electron
         double phase = -(sign1 * sign2);
         double x     = gamma * psi * 0.001;
         double zeta  = pow(1.0 + pow(x, 2), (3.0 / 2.0)) * 0.5 * y0;
-        double xkn2  = dipoleBessel(xnue2, zeta);
-        double xkn1  = dipoleBessel(xnue1, zeta);
+#if defined(__CUDA_ARCH__)
+        double xkn2 = dipoleBessel(2.0/3, zeta);
+        double xkn1 = dipoleBessel(1.0/3, zeta);
+#else
+        auto [xkn1, xkn2] = dipolePair(zeta);
+#endif
         double xint  = fak * pow(gamma, 2.0) * pow(y0, 2.0) * pow(1.0 + pow(x, 2.0), 2.0);
         double xintp = xint * pow(xkn2, 2.0);
         double xints = xint * (pow(x, 2.0) / (1.0 + pow(x, 2.0)) * pow(xkn1, 2.0));

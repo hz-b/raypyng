@@ -1,4 +1,6 @@
 #include "Material.h"
+#include "Rml/Locate.h"
+#include <algorithm>
 
 #ifdef _WIN32
 #include <string.h>
@@ -73,12 +75,39 @@ bool materialFromString(const char* matname, Material* out) {
 }
 
 MaterialTables loadMaterialTables(std::array<bool, 133> relevantMaterials) {
+    // One entry per tracing thread. Include resolved paths and timestamps so
+    // changing the data root or refreshing a table invalidates the cache.
+    using Stamp = std::pair<std::filesystem::path, std::filesystem::file_time_type>;
+    struct Cache {
+        std::array<bool, 133> selection;
+        std::vector<Stamp> stamp;
+        MaterialTables tables;
+    };
+    static thread_local Cache cache{};
+    std::vector<Stamp> stamp;
+    auto check = [&](const std::filesystem::path& file) {
+        auto path = ResourceHandler::getInstance().getResourcePath("Data" / file);
+        std::error_code ec;
+        stamp.emplace_back(path, std::filesystem::last_write_time(path, ec));
+    };
     MaterialTables out;
 
     auto mats = allNormalMaterials();
     if (mats.size() != 133) {
         RAYX_EXIT << "unexpected number of materials. this is a bug.";
     }
+
+    for (size_t i = 0; i < mats.size(); ++i) if (relevantMaterials[i]) {
+        std::string name = getMaterialName(mats[i]);
+        std::transform(name.begin(), name.end(), name.begin(), [](unsigned char ch) { return std::toupper(ch); });
+        check("PALIK/" + name + ".NKP");
+        check("CROMER/" + name + ".f12");
+        check("MOLEC/" + name + ".NKM");
+        std::transform(name.begin(), name.end(), name.begin(), [](unsigned char ch) { return std::tolower(ch); });
+        check("nff/" + name + ".nff");
+    }
+    if (!cache.tables.indices.empty() && cache.selection == relevantMaterials && cache.stamp == stamp)
+        return cache.tables;
 
     // add palik table content
     for (size_t i = 0; i < mats.size(); i++) {
@@ -188,6 +217,7 @@ MaterialTables loadMaterialTables(std::array<bool, 133> relevantMaterials) {
         out.materials.push_back(0);
     }
 
+    cache = {relevantMaterials, std::move(stamp), out};
     return out;
 }
 

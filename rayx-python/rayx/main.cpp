@@ -606,7 +606,10 @@ NB_MODULE(core, m) {
                      deviceConfig.enableBestDevice();
                  }
 
-                 rayx::Tracer tracer = rayx::Tracer(deviceConfig);
+                 // A worker executes one trace at a time under the GIL. Reuse
+                 // only CPU scratch allocations, never a compiled source or RNG.
+                 static thread_local std::optional<rayx::Tracer> cpu;
+                 static thread_local size_t previousSlots = 0;
                  rayx::ObjectMask obj_mask = rayx::ObjectMask::all();
                  rayx::RayAttrMask attr_mask = rayx::RayAttrMask::All;
                  if (record_objects) {
@@ -636,8 +639,18 @@ NB_MODULE(core, m) {
                      if (!attr_mask) throw std::invalid_argument("Empty attribute selection");
                  }
                  rayx::Sequential seq = sequential ? rayx::Sequential::Yes : rayx::Sequential::No;
-                 rayx::Rays rays = tracer.trace(bl, seq, obj_mask, attr_mask, max_events, std::nullopt);
-                 return rays;
+                 if (max_events && *max_events <= 0) throw std::invalid_argument("max_events must be positive");
+                 if (device_type == rayx::DeviceConfig::Cpu && sequential && !device_index) {
+                     size_t slots = std::min<size_t>(bl.numRayPaths(), rayx::DEFAULT_BATCH_SIZE)
+                                    * (1 + (record_objects ? record_objects->size() : bl.numElements()));
+                     if (!cpu || slots * 4 < previousSlots) {
+                         cpu.emplace(deviceConfig);
+                         previousSlots = slots;
+                     }
+                     previousSlots = std::max(previousSlots, slots);
+                     return cpu->trace(bl, seq, obj_mask, attr_mask, max_events);
+                 }
+                 return rayx::Tracer(deviceConfig).trace(bl, seq, obj_mask, attr_mask, max_events);
              },
              py::arg("sequential") = false, py::arg("seed") = std::optional<uint32_t>(), py::arg("max_events") = std::optional<int>(),
              py::arg("device_index") = std::optional<int>(), py::arg("device_type") = rayx::DeviceConfig::DeviceType::All,
