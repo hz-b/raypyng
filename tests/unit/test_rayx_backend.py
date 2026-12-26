@@ -206,3 +206,19 @@ def test_incompatible_native_build_fails_before_setup(monkeypatch, operation):
     with pytest.raises(RuntimeError, match=r"resolve_rml.*post6.*henke.*old/core.so.*PYTHONPATH"):
         getattr(sim, operation)()
     assert _require_rayx(native=False) is old
+
+
+def test_selected_output_same_as_full_trace():
+    from pathlib import Path
+    rayx = pytest.importorskip("rayx")
+    if not getattr(rayx, "selective_recording", False):
+        pytest.skip("Requires selective recording support")
+    fixture = Path(__file__).parents[2] / "rayx-python/tests/res/test.rml"
+    api = RayXAPI(seed=73, prepared=True)
+    api.load(str(fixture))
+    target = api._beamline.elements[-1].name
+    api.trace()
+    expected = api.outgoing(target)
+    api.trace(record_objects=[target])
+    assert set(api._rays_df.object_id) <= {0, len(api._beamline.elements)}
+    pd.testing.assert_frame_equal(api.outgoing(target), expected)

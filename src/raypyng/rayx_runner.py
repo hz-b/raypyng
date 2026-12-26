@@ -188,6 +188,7 @@ class RayXAPI:
         self._monitor_prefixes = {}
         self._monitor_exports = {}
         self._trace_seed = seed
+        self._normalization = None
 
     def load(self, rml_path):
         rayx = _require_rayx()
@@ -211,8 +212,26 @@ class RayXAPI:
             if element.designPlane == rayx.DesignPlane.XY
         }
 
-    def trace(self):
+    def trace(self, record_objects=None):
+        """Trace all optics, optionally storing only requested outgoing records."""
         rayx = _require_rayx()
+        self._rays_df = None
+        self._normalization = None
+        options = {}
+        if record_objects is not None and getattr(rayx, "selective_recording", False):
+            names = [s.name for s in self._beamline.sources]
+            names.extend(n for n in record_objects if n not in self._monitor_prefixes)
+            options["record_objects"] = list(dict.fromkeys(names))
+            options["record_attributes"] = [
+                "path_id",
+                "path_event_id",
+                "event_type",
+                "object_id",
+                "energy",
+                "position",
+                "direction",
+                "electric_field",
+            ]
         self._monitor_exports.clear()
         self._trace_seed = self.seed
         if self._monitor_prefixes and self._trace_seed is None:
@@ -221,6 +240,7 @@ class RayXAPI:
             sequential=True,
             seed=self._trace_seed,
             device_type=rayx.DeviceType.Cpu,
+            **options,
             **({"threads": self.threads} if self.threads is not None else {}),
         )
         self._rays_df = rayx.rays_to_df(rays)
@@ -235,7 +255,7 @@ class RayXAPI:
                 rml.write(self._monitor_prefixes[element_name])
                 rml.flush()
                 monitor._set_beamline(rayx.import_beamline(rml.name), rayx)
-            monitor.trace()
+            monitor.trace(record_objects=[element_name])
             self._monitor_exports[element_name] = monitor.outgoing(element_name)
         return self._monitor_exports[element_name].copy()
 
@@ -268,7 +288,8 @@ class RayXAPI:
         # successfully propagated events represent outgoing rays.
         valid = 1 if idx < len(self._beamline.sources) else 2
         df = self._rays_df[self._rays_df["object_id"] == idx]
-        df = df.sort_values("path_event_id").drop_duplicates("path_id", keep="last")
+        if df["path_id"].duplicated().any():
+            df = df.sort_values("path_event_id").drop_duplicates("path_id", keep="last")
         df = df[df["event_type"] == valid]
 
         # Compute per-ray |E|² intensity weight, normalised so that summing the
@@ -276,20 +297,24 @@ class RayXAPI:
         # PostProcess use the existing NumberRaysSurvived / source_n_rays formula
         # while correctly accounting for rayx's complex electric-field amplitudes
         # (mirror Fresnel losses, partial grating diffraction, etc.).
-        src = self._rays_df[(self._rays_df["object_id"] == 0) & (self._rays_df["event_type"] == 1)]
-        src = src.loc[src.groupby("path_id")["path_event_id"].idxmax()]
-        source_e2 = (
-            np.abs(src["electric_field_x"]) ** 2
-            + np.abs(src["electric_field_y"]) ** 2
-            + np.abs(src["electric_field_z"]) ** 2
-        ).sum()
-        source_n = float(len(src))
+        if self._normalization is None:
+            src = self._rays_df[
+                (self._rays_df["object_id"] == 0) & (self._rays_df["event_type"] == 1)
+            ]
+            if src["path_id"].duplicated().any():
+                src = src.loc[src.groupby("path_id")["path_event_id"].idxmax()]
+            source_e2 = (
+                np.abs(src["electric_field_x"]) ** 2
+                + np.abs(src["electric_field_y"]) ** 2
+                + np.abs(src["electric_field_z"]) ** 2
+            ).sum()
+            self._normalization = len(src) / source_e2 if source_e2 > 0 else 0.0
         ray_e2 = (
             np.abs(df["electric_field_x"]) ** 2
             + np.abs(df["electric_field_y"]) ** 2
             + np.abs(df["electric_field_z"]) ** 2
         )
-        weights = ray_e2 * (source_n / source_e2 if source_e2 > 0 else 0.0)
+        weights = ray_e2 * self._normalization
 
         # RayX compiles XY design planes into its internal XZ surface plane.
         # Undo the engine's self-inverse Y/Z permutation for both vectors.

@@ -1341,7 +1341,17 @@ class Simulate:
             return 1024**3
         # Budget 384 bytes per sequential event for native and pandas copies,
         # plus per-ray scratch space for filtering and outgoing records.
-        return baseline + sum(counts.values()) * (384 * len(objects) + 512)
+        events = len(objects)
+        if getattr(self, "_selective_recording", False) and self._exports_list:
+            # One source event and one per requested optical element. Allow a
+            # second trace for coincident crystal monitors while retaining exports.
+            requested = {name for name, _ in self._exports_list}
+            events = min(events, len(sources) + len(requested))
+            if any(
+                obj["name"] in requested and obj["type"] == "ImagePlaneBundle" for obj in objects
+            ):
+                events += 2
+        return baseline + sum(counts.values()) * (384 * events + 512)
 
     def _resolve_multiprocessing_workers(self, multiprocessing):
         if isinstance(multiprocessing, str):
@@ -1451,6 +1461,11 @@ class Simulate:
         if rayx_threads is not None and self._engine != "rayx":
             raise ValueError("rayx_threads requires engine='rayx'")
         self._worker_mode = multiprocessing.lower() if isinstance(multiprocessing, str) else None
+        if self._engine == "rayx":
+            from .rayx_runner import _require_rayx
+
+            rayx = _require_rayx(native=self.rayx_prepare == "native")
+            self._selective_recording = getattr(rayx, "selective_recording", False)
         multiprocessing = self._resolve_multiprocessing_workers(multiprocessing)
         self._rayx_control = None
         adaptive = self._engine == "rayx" and self._worker_mode == "optimized"
@@ -1462,9 +1477,6 @@ class Simulate:
         self._rayx_threads = None
         self._fresh_rayx_workers = False
         if self._engine == "rayx":
-            from .rayx_runner import _require_rayx
-
-            rayx = _require_rayx(native=self.rayx_prepare == "native")
             parallel = any(
                 d["type"] == "CpuParallel" for d in rayx.list_devices(rayx.DeviceType.Cpu)
             )
@@ -2772,7 +2784,10 @@ def run_rml_func_rayx(parameters):
     )
     try:
         api.load(rml_filename)
-        api.trace()
+        if exports:
+            api.trace(record_objects=[item[0] for item in exports])
+        else:
+            api.trace()
         point = (
             _point_analysis(rml_filename, undulator_table, efficiency, engine="rayx")
             if raypyng_analysis and exports
