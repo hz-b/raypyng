@@ -18,5 +18,8 @@ def rays_to_df(rays: core.Rays, columns: list | None = None) -> pd.DataFrame:
             "event_type",
         ]
 
-    df = pd.DataFrame({col: getattr(rays, col) for col in columns})
-    return df
+        fields = {col: getattr(rays, col) for col in columns}
+        if any(len(values) for values in fields.values()):
+            fields = {col: values for col, values in fields.items() if len(values)}
+        return pd.DataFrame(fields)
+    return pd.DataFrame({col: getattr(rays, col) for col in columns})

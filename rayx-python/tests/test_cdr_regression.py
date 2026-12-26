@@ -117,3 +117,22 @@ def test_manual_and_failed_update(tmp_path):
     bl.update_geometry()
     assert mirror.position.z != z
     assert not bl.geometry_dirty
+
+
+@pytest.mark.parametrize("size", [31, 32, 33, 2048])
+def test_selective_recording_matches_full(size, tmp_path):
+    bl = rayx.import_beamline(str(fixture_path(tmp_path, "001", size)), geometry="auto")
+    df = trace(bl)
+    end = bl.elements[-1].name
+    indices = [0, len(bl.elements)]
+    expected = df.loc[df.object_id.isin(indices)].reset_index(drop=True)
+    selected = trace(bl, record_objects=[end, bl.sources[0].name])
+    assert selected.equals(expected)
+    attrs = ["energy", "path_id", "path_event_id", "object_id"]
+    subset = trace(bl, record_objects=[end], record_attributes=attrs)
+    expected = expected.loc[expected.object_id != 0, attrs].reset_index(drop=True)
+    assert subset[attrs].equals(expected)
+    with pytest.raises(ValueError):
+        trace(bl, record_objects=["missing"])
+    with pytest.raises(ValueError):
+        trace(bl, record_attributes=["missing"])

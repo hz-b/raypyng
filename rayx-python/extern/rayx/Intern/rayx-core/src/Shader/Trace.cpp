@@ -18,16 +18,18 @@ void traceSequential(const int gid, const ConstState& __restrict constState, Mut
     // ray_path_id does not overlap, because it was incremented
     ++ray.path_event_id;
 
-    const auto stored = storeRay(getRecordIndex(gid, 0, constState.outputEventsGridStride), mutableState.storedFlags, mutableState.events, ray,
+    storeRay(getRecordIndex(gid, 0, constState.outputEventsGridStride), mutableState.storedFlags, mutableState.events, ray,
                                  constState.objectRecordMask, ray.object_id, constState.attrRecordMask);
-    ray.path_event_id += stored ? 1 : 0;
+    ++ray.path_event_id;
 
     rayMatrixMult(constState.objectTransforms[ray.object_id].m_inTrans, ray.position, ray.direction, ray.electric_field);
 
+    // A selected recording slot is independent of the physical path event ID.
+    int slot = 1;
     for (int elementIndex = 0; elementIndex < constState.numElements; ++elementIndex) {
         if (isRayTerminated(ray.event_type)) break;
 
-        const auto element = constState.elements[elementIndex];
+        const auto& element = constState.elements[elementIndex];
 
         rayMatrixMult(constState.objectTransforms[elementIndex + constState.numSources].m_inTrans, ray.position, ray.direction, ray.electric_field);
 
@@ -53,9 +55,9 @@ void traceSequential(const int gid, const ConstState& __restrict constState, Mut
         behave(ray, *col, element, constState.materialIndices, constState.materialTable);
 
         assertObjectIdInBounds(ray.object_id, constState.numSources + constState.numElements);
-        const auto stored = storeRay(getRecordIndex(gid, ray.object_id, constState.outputEventsGridStride), mutableState.storedFlags,
-                                     mutableState.events, ray, constState.objectRecordMask, ray.object_id, constState.attrRecordMask);
-        ray.path_event_id += stored ? 1 : 0;
+        if (storeRay(getRecordIndex(gid, slot, constState.outputEventsGridStride), mutableState.storedFlags,
+                                     mutableState.events, ray, constState.objectRecordMask, ray.object_id, constState.attrRecordMask)) ++slot;
+        ++ray.path_event_id;
 
         rayMatrixMult(constState.objectTransforms[elementIndex + constState.numSources].m_outTrans, ray.position, ray.direction, ray.electric_field);
     }
@@ -68,9 +70,9 @@ void traceNonSequential(const int gid, const ConstState& __restrict constState, 
     // TODO: see above (traceSequential)
     ++ray.path_event_id;
 
-    const auto stored = storeRay(getRecordIndex(gid, 0, constState.outputEventsGridStride), mutableState.storedFlags, mutableState.events, ray,
+    storeRay(getRecordIndex(gid, 0, constState.outputEventsGridStride), mutableState.storedFlags, mutableState.events, ray,
                                  constState.objectRecordMask, ray.object_id, constState.attrRecordMask);
-    ray.path_event_id += stored ? 1 : 0;
+    ++ray.path_event_id;
 
     // TODO: object_id from previous beamline is not correct for this beamline
     rayMatrixMult(constState.objectTransforms[ray.object_id].m_inTrans, ray.position, ray.direction, ray.electric_field);
@@ -84,7 +86,7 @@ void traceNonSequential(const int gid, const ConstState& __restrict constState, 
         // no element was hit. tracing is done!
         if (!col) break;
 
-        const auto element = constState.elements[col->elementIndex];
+        const auto& element = constState.elements[col->elementIndex];
         rayMatrixMult(constState.objectTransforms[col->elementIndex + constState.numSources].m_inTrans, ray.position, ray.direction,
                       ray.electric_field);
 
@@ -107,9 +109,9 @@ void traceNonSequential(const int gid, const ConstState& __restrict constState, 
 
         const auto recordIndex = hitIndex + 1;  // add 1 because one source event has potentially been stored already
         assertObjectIdInBounds(ray.object_id, constState.numSources + constState.numElements);
-        const auto stored = storeRay(getRecordIndex(gid, recordIndex, constState.outputEventsGridStride), mutableState.storedFlags,
+        storeRay(getRecordIndex(gid, recordIndex, constState.outputEventsGridStride), mutableState.storedFlags,
                                      mutableState.events, ray, constState.objectRecordMask, ray.object_id, constState.attrRecordMask);
-        ray.path_event_id += stored ? 1 : 0;
+        ++ray.path_event_id;
 
         rayMatrixMult(constState.objectTransforms[col->elementIndex + constState.numSources].m_outTrans, ray.position, ray.direction,
                       ray.electric_field);

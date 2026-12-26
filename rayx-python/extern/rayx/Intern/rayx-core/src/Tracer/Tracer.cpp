@@ -53,7 +53,7 @@ Rays Tracer::trace(const Group& group, const Sequential sequential, const Object
 
     const auto actualMaxEvents =
         // in sequential mode maxEvents will be the same as the number of objects to record
-        sequential == Sequential::Yes ? actualObjectRecordMask.numObjects()
+        sequential == Sequential::Yes ? actualObjectRecordMask.numElementsToRecord()
                                       // in non-sequential mode maxEvents is optional, if not set, it will be estimated
                                       : (maxEvents ? *maxEvents : defaultNonSequentialMaxEvents(actualObjectRecordMask.numObjects()));
 

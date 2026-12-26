@@ -148,11 +148,13 @@ struct Resources {
 
         // output events and compacted output events
         allocRaysBuf(q, attrRecordMask, d_eventsBatch, numEventsBatchAtMostAccountForGridStride);
-        allocRaysBuf(q, attrRecordMask, d_compactEventsBatch, numEventsBatchAtMost);
+        if constexpr (!std::is_same_v<alpaka::Dev<Acc>, alpaka::DevCpu>)
+            allocRaysBuf(q, attrRecordMask, d_compactEventsBatch, numEventsBatchAtMost);
 
         // event storage flags, used for compaction of events
         allocBuf(q, d_eventStoreFlags, numEventsBatchAtMostAccountForGridStride);
-        allocBuf(q, d_eventStoreFlagsPrefixSum, numEventsBatchAtMostAccountForGridStride);
+        if constexpr (!std::is_same_v<alpaka::Dev<Acc>, alpaka::DevCpu>)
+            allocBuf(q, d_eventStoreFlagsPrefixSum, numEventsBatchAtMostAccountForGridStride);
 
         return {
             .numSources  = numSources,
@@ -237,9 +239,12 @@ class MegaKernelTracer : public DeviceTracer {
 
         const auto numRaysBatchAtMostAccountForGridStride   = nextMultiple(sourceConf.numRaysBatchAtMost, GRID_STRIDE_MULTIPLE);
         const auto numEventsBatchAtMostAccountForGridStride = numRaysBatchAtMostAccountForGridStride * maxEvents;
+        constexpr bool cpu = std::is_same_v<alpaka::Dev<Acc>, alpaka::DevCpu>;
+        Rays output;
+        std::vector<int> selected;
         auto h_compactEventsBatches                         = std::vector<Rays>(sourceConf.numBatches);
-        auto h_eventStoreFlags                              = std::make_unique<bool[]>(numEventsBatchAtMostAccountForGridStride);
-        auto h_eventStoreFlagsPrefixSum                     = std::vector<int>(numEventsBatchAtMostAccountForGridStride);
+        auto h_eventStoreFlags                              = std::make_unique<bool[]>(cpu ? 0 : numEventsBatchAtMostAccountForGridStride);
+        auto h_eventStoreFlagsPrefixSum                     = std::vector<int>(cpu ? 0 : numEventsBatchAtMostAccountForGridStride);
         auto numEventsTotal                                 = 0;
 
         for (int batchIndex = 0; batchIndex < sourceConf.numBatches; ++batchIndex) {
@@ -257,15 +262,33 @@ class MegaKernelTracer : public DeviceTracer {
             // from here we need to account for grid stride in the output buffers of the trace function: uncompacte events and storedFlag
 
             // trace current batch
-            traceBatch(devAcc, q, beamlineConf.numSources, beamlineConf.numElements, maxEvents, sequential, attrRecordMask, batchConf,
+            traceBatch(devAcc, q, beamlineConf.numSources, beamlineConf.numElements, maxEventsElements, sequential, attrRecordMask, batchConf,
                        numRaysBatchAccountForGridStride);
+
+            if constexpr (cpu) {
+                // Blocking CPU queues expose host pointers. Gather directly in
+                // physical event order without a second event buffer or scan.
+                auto flags = alpaka::getPtrNative(*m_resources.d_eventStoreFlags);
+                selected.clear();
+                for (int i = 0; i < numEventsBatchAccountForGridStride; ++i)
+                    if (flags[i]) selected.push_back(i);
+                auto append = [&](auto& dst, const auto& buf) {
+                    const auto* src = alpaka::getPtrNative(*buf);
+                    if (dst.empty()) dst.reserve(selected.size() * sourceConf.numBatches);
+                    for (int index : selected) dst.emplace_back(src[index]);
+                };
+#define X(type, name, flag) if (contains(attrRecordMask, RayAttrMask::flag)) append(output.name, m_resources.d_eventsBatch.name);
+                RAYX_X_MACRO_RAY_ATTR
+#undef X
+                continue;
+            }
 
             alpaka::memcpy(q, alpaka::createView(devHost, h_eventStoreFlags.get(), numEventsBatchAccountForGridStride),
                            *m_resources.d_eventStoreFlags, numEventsBatchAccountForGridStride);
             const auto h_eventStoreFlagsPrefixSumEnd = std::exclusive_scan(
                 h_eventStoreFlags.get(), h_eventStoreFlags.get() + numEventsBatchAccountForGridStride, h_eventStoreFlagsPrefixSum.begin(), 0);
             const auto numEventsBatch =
-                *(h_eventStoreFlagsPrefixSumEnd - 1);  // access the last element of the exclusive scan result to get the total count
+                *(h_eventStoreFlagsPrefixSumEnd - 1) + h_eventStoreFlags[numEventsBatchAccountForGridStride - 1];
             alpaka::memcpy(q, *m_resources.d_eventStoreFlagsPrefixSum,
                            alpaka::createView(devHost, h_eventStoreFlagsPrefixSum, numEventsBatchAccountForGridStride),
                            numEventsBatchAccountForGridStride);
@@ -287,6 +310,7 @@ class MegaKernelTracer : public DeviceTracer {
 
         RAYX_VERB << "number of recorded events: " << numEventsTotal;
 
+        if constexpr (cpu) return output;
         return Rays::concat(h_compactEventsBatches);
     }
 

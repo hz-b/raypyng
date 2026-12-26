@@ -564,6 +564,7 @@ NB_MODULE(core, m) {
             "source_id", [](rayx::Rays& rays) { return to_numpy(rays.source_id); }, py::rv_policy::reference_internal)
         .def_prop_ro("event_type", [](rayx::Rays& rays) { return to_numpy(rays.event_type); }, py::rv_policy::reference_internal);
 
+    m.attr("selective_recording") = true;
     using Session = rayx::GeometrySession;
     py::class_<Session>(m, "Beamline")
         .def("set_photon_energy", &Session::setEnergy, py::arg("energy_eV"))
@@ -576,7 +577,9 @@ NB_MODULE(core, m) {
         .def_prop_ro("sources", [](Session& s) { s.update(); return s.line.getSources(); }, py::rv_policy::reference_internal)
         .def("trace",
              [](Session& session, bool sequential, std::optional<uint32_t> seed, std::optional<int> max_events,
-                std::optional<int> device_index, rayx::DeviceConfig::DeviceType device_type, std::optional<int> threads) {
+                std::optional<int> device_index, rayx::DeviceConfig::DeviceType device_type, std::optional<int> threads,
+                std::optional<std::vector<std::string>> record_objects,
+                std::optional<std::vector<std::string>> record_attributes) {
                  session.update();
                  auto& bl = session.line;
                  TraceThreads scope(threads);
@@ -606,13 +609,40 @@ NB_MODULE(core, m) {
                  rayx::Tracer tracer = rayx::Tracer(deviceConfig);
                  rayx::ObjectMask obj_mask = rayx::ObjectMask::all();
                  rayx::RayAttrMask attr_mask = rayx::RayAttrMask::All;
+                 if (record_objects) {
+                     std::vector<int> indices;
+                     auto names = bl.getSourceNames();
+                     for (const auto& name : bl.getElementNames()) names.push_back(name);
+                     for (const auto& name : *record_objects) {
+                         if (std::count(names.begin(), names.end(), name) != 1)
+                             throw std::invalid_argument("Unknown or ambiguous recording object: " + name);
+                         indices.push_back(std::find(names.begin(), names.end(), name) - names.begin());
+                     }
+                     if (indices.empty()) throw std::invalid_argument("Empty recording selection");
+                     obj_mask = rayx::ObjectMask::byIndices(std::move(indices));
+                 }
+                 if (record_attributes) {
+                     using Mask = rayx::RayAttrMask;
+                     attr_mask = Mask::None;
+                     for (auto& key : *record_attributes) {
+                         if (key == "position") { attr_mask |= Mask::Position; continue; }
+                         if (key == "direction") { attr_mask |= Mask::Direction; continue; }
+                         if (key == "electric_field") { attr_mask |= Mask::ElectricField; continue; }
+#define X(type, name, flag) if (key == #name && key != "rand_counter") { attr_mask |= Mask::flag; continue; }
+                         RAYX_X_MACRO_RAY_ATTR
+#undef X
+                         throw std::invalid_argument("Unknown recording attribute: " + key);
+                     }
+                     if (!attr_mask) throw std::invalid_argument("Empty attribute selection");
+                 }
                  rayx::Sequential seq = sequential ? rayx::Sequential::Yes : rayx::Sequential::No;
                  rayx::Rays rays = tracer.trace(bl, seq, obj_mask, attr_mask, max_events, std::nullopt);
                  return rays;
              },
              py::arg("sequential") = false, py::arg("seed") = std::optional<uint32_t>(), py::arg("max_events") = std::optional<int>(),
              py::arg("device_index") = std::optional<int>(), py::arg("device_type") = rayx::DeviceConfig::DeviceType::All,
-             py::arg("threads") = std::optional<int>(),
+             py::arg("threads") = std::optional<int>(), py::arg("record_objects") = py::none(),
+             py::arg("record_attributes") = py::none(),
              "Trace rays through the beamline.\n\n"
              "threads: OpenMP CPU threads for this trace (default: runtime setting).\n"
              "sequential: if True, rays hit elements in beamline order (sequential tracing); "
