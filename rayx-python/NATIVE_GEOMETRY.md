@@ -89,3 +89,26 @@ differences. The ±2% target remains unverified across variants.
 The AI-XPRESS comparison used the updated RayPyNG adapter on both builds
 to isolate the RAYX change. The HARMONY-X comparison includes adapter changes.
 These short scans do not characterize long-run worker scaling.
+
+### Repeatability at 30 keV
+
+For each variant, 12 new traces per engine used 100,000 incident rays each.
+The original runs above are excluded. [Individual results](tests/res/ai_xpress_repeats.csv)
+include distinct RAYX Henke seeds and SHA-256 hashes of all 48 distinct
+Development CR2 exports. Repeat numbers label independent runs across engines.
+The Development API selected its own random sequences.
+
+| Variant | Development mean ± SD | RAYX mean ± SD | Difference of means relative to Development | Approx. 95% interval |
+|---|---:|---:|---:|---:|
+| Ge | 2268.25 ± 59.67 | 2244.55 ± 47.21 | −1.05% | −3.03% to +0.98% |
+| Spacing gradient | 1038.83 ± 30.00 | 1025.09 ± 31.02 | −1.32% | −3.76% to +1.18% |
+| Quartz | 119.92 ± 11.45 | 112.13 ± 10.26 | −6.49% | −13.61% to +1.21% |
+| Beryl | 337.17 ± 25.54 | 330.90 ± 17.79 | −1.86% | −7.20% to +3.79% |
+
+SD describes run-to-run variation. For each engine compute v = (SD / mean)² / n.
+Use the square root of the sum of both v values as the standard error of the
+log ratio of means, with Welch degrees of freedom (sum v)² / sum(v² / (n − 1)).
+Exponentiate the two-sided t limits and subtract one to obtain relative limits.
+These intervals estimate sampling uncertainty only. All include zero, and none
+lie wholly within ±2%. All four mean differences are negative. Quartz warrants
+the next higher-statistics check before changing the physics.
