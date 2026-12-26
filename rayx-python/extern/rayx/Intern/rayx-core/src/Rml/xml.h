@@ -195,7 +195,7 @@ struct RAYX_API Parser {
     inline CrystalType parseCrystalType() const { return static_cast<CrystalType>(parseInt("crystalType")); }
     inline std::string parseCrystalMaterial() const { return parseStr("crystalMaterial"); }
     inline OffsetAngleType parseOffsetAngleType() const { return static_cast<OffsetAngleType>(parseInt("offsetAngleType")); }
-    inline Rad parseOffsetAngle() const { return parseInt("offsetAngle"); }
+    inline Rad parseOffsetAngle() const { return Deg(parseDouble("offsetAngle")).toRad(); }
     inline double parseStructureFactorReF0() const { return parseDouble("structureFactorReF0"); }
     inline double parseStructureFactorImF0() const { return parseDouble("structureFactorImF0"); }
     inline double parseStructureFactorReFH() const { return parseDouble("structureFactorReFH"); }

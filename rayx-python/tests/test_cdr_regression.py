@@ -136,3 +136,51 @@ def test_selective_recording_matches_full(size, tmp_path):
         trace(bl, record_objects=["missing"])
     with pytest.raises(ValueError):
         trace(bl, record_attributes=["missing"])
+
+
+with gzip.open(DATA.with_name("mounts.json.gz"), "rt") as stream:
+    VARIANTS = json.load(stream)
+
+
+@pytest.mark.parametrize("index", VARIANTS)
+def test_development_mounts(index, tmp_path):
+    case = VARIANTS[index]
+    path = tmp_path / "input.rml"
+    path.write_text(case["rml"])
+    root = ET.fromstring(rayx.resolve_rml(str(path)))
+    actual = frames(root)
+    for name, expected in case["frames"].items():
+        np.testing.assert_allclose(actual[name][0], expected[0], atol=1e-5, rtol=0, err_msg=name)
+        np.testing.assert_allclose(actual[name][1:], expected[1:], atol=1e-8, rtol=0, err_msg=name)
+    for crystal in root.findall(".//object[@type='Crystal']"):
+        for key, expected in case["crystal"].items():
+            value = float(crystal.findtext(f".//param[@id='{key}']"))
+            tolerance = 3e-6 if key.startswith("structureFactor") else 1e-10
+            assert value == pytest.approx(expected, abs=tolerance)
+
+
+def test_nested_group_preserves_hierarchy_and_updates(tmp_path):
+    path = fixture_path(tmp_path, "001", 64)
+    t = ET.parse(path)
+    line = t.find("beamline")
+    objects = list(line)
+    nested = ET.SubElement(ET.SubElement(line, "group"), "group")
+    for obj in objects:
+        line.remove(obj)
+        nested.append(obj)
+    t.write(path, encoding="utf-8")
+    bl = rayx.import_beamline(str(path), geometry="auto")
+    bl.set_photon_energy(500)
+    result = ET.fromstring(bl.to_rml())
+    assert result.find("beamline/group/group/object") is not None
+    np.testing.assert_allclose(frames(result)["PG"], CASES["000"]["frames"]["PG"], atol=1e-8, rtol=0)
+
+
+@pytest.mark.parametrize("index", ["type2", "type3", "type4", "type5", "type6", "type7", "gradient", "offset"])
+def test_crystal_variants_import_and_trace(index, tmp_path):
+    path = tmp_path / "crystal.rml"
+    path.write_text(VARIANTS[index]["rml"])
+    bl = rayx.import_beamline(str(path), geometry="auto")
+    rays = trace(bl, record_objects=["Dipole", "CR1"])
+    assert (rays.event_type == 1).sum() == 500
+    assert np.isfinite(rays.energy).all()

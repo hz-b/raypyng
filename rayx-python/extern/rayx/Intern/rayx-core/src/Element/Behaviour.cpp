@@ -59,6 +59,8 @@ Behaviour makeCrystal(const DesignElement& dele) {
         .m_dSpacing2      = dSpacing2,
         .m_unitCellVolume = unitCellVoulume,
         .m_offsetAngle    = offsetAngle.rad,
+        .m_spacingGradient = dele.m_elementParameters.hasKey("spacingGradient")
+            ? dele.m_elementParameters["spacingGradient"].as_double() : 0.,
 
         .m_structureFactorReF0  = structureFactorReF0,
         .m_structureFactorImF0  = structureFactorImF0,

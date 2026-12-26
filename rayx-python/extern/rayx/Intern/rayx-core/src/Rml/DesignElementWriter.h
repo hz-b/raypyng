@@ -145,6 +145,11 @@ void getCrystal(xml::Parser parser, DesignElement* de) {
     de->setBehaviourType(BehaviourType::Crystal);
 
     de->setCrystalType(parser.parseCrystalType());
+    int gradientEnabled = 0;
+    xml::paramInt(parser.node, "dSpacingGradientSwitch", &gradientEnabled);
+    if (gradientEnabled) {
+        de->m_elementParameters["spacingGradient"] = parser.parseDouble("dSpacingGradient") / 100.;
+    }
     de->setOffsetAngle(parser.parseOffsetAngle());
     de->setStructureFactorReF0(parser.parseStructureFactorReF0());
     de->setStructureFactorImF0(parser.parseStructureFactorImF0());

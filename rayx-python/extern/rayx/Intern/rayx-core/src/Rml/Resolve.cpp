@@ -94,37 +94,113 @@ Complex scattering(const char* material,double energy){
 
 // The legacy reference uses single-precision constants in its Bragg and
 // structure factor calculations. Retain their rounding when converting units.
-double silicon(Object& o,double energy){
+struct Atom {
+    const char* symbol;
+    int z;
+    std::array<double,9> coefficients; // neutral-atom Cromer-Mann a1,b1,...,a4,b4,c
+};
+constexpr Atom Be{"Be",4,{1.5919,43.6427,1.1278,1.8623,.5391,103.483,.7029,.542,.0385}};
+constexpr Atom C{"C",6,{2.31,20.8439,1.02,10.2075,1.5886,.5687,.865,51.6512,.2156}};
+constexpr Atom O{"O",8,{3.0485,13.2771,2.2868,5.7011,1.5463,.3239,.867,32.9089,.2508}};
+constexpr Atom Al{"Al",13,{6.4202,3.0387,1.9002,.7426,1.5936,31.5472,1.9646,85.0886,1.1151}};
+constexpr Atom Si{"Si",14,{6.2915,2.4386,3.0353,32.3337,1.9891,.6785,1.541,81.6937,1.1407}};
+constexpr Atom Ge{"Ge",32,{16.0816,2.8509,6.3747,.2516,3.7068,11.4468,3.683,54.7625,2.1313}};
+constexpr Atom In{"In",49,{19.1624,.5476,18.5596,6.3776,4.2948,25.8499,2.0396,92.8029,4.9391}};
+constexpr Atom Sb{"Sb",51,{19.6418,5.3034,19.0455,.4607,5.0371,27.9074,2.6827,75.2825,4.5909}};
+
+double crystalAngle(Object& o,double energy){
     constexpr double pi=3.141592654f;
-    if(o.get("crystalType")!=1 || o.get("dSpacingGradientSwitch")!=0 || o.get("offsetAngle")!=0)
-        throw std::invalid_argument(o.name+": native automatic crystal requires symmetric silicon without gradient");
-    double a=o.get("latticeConstant",0.5431);
+    struct Cell { const char* name; double a,c; const Atom *first,*second; };
+    static constexpr Cell cells[] = {
+        {"Si",.5431,.5431,&Si,&Si}, {"Ge",.5657,.5657,&Ge,&Ge},
+        {"SiC",.43596,.43596,&Si,&C}, {"InSb",.6478,.6478,&In,&Sb},
+        {"SiO2",.4913,.5405,nullptr,nullptr}, {"BERYL",.92088,.91896,nullptr,nullptr},
+        {"C",.35668,.35668,&C,&C}
+    };
+    const int type = o.get("crystalType");
+    if (type<1 || type>7) throw std::invalid_argument(o.name+": unknown crystal type");
+    auto [name,a,c,first,second] = cells[type-1];
+    if (auto n=o.param("crystalMaterial"); n && n->value_size()) o.edits[n->value()]={n->value_size(),name};
+    o.set("latticeConstant",a);
+    o.set("latticeConstantSecond",c);
+    o.set("latticeStructure",type==5 ? 2 : type==6 ? 3 : 1);
     V hkl(o.get("firstMillerIndex"),o.get("secondMillerIndex"),o.get("thirdMillerIndex"));
     double spacing=2*a/glm::length(hkl),wl=hc*1e6/energy;
-    if(!(a>0 && std::isfinite(spacing) && wl>0 && wl<spacing))
+    double volume = a*a*a;
+    if (!first) {
+        double x=hkl.x, y=hkl.y, z=hkl.z;
+        spacing=2/sqrt(double(4.f/3.f)*(x*x+x*y+y*y)/(a*a)+z*z/(c*c));
+        volume=sqrt(3.)/2*a*a*c;
+    }
+    if (attr(o.param("dSpacing2"),"auto")=="F") spacing=o.get("dSpacing2");
+    if(!(std::isfinite(spacing) && wl>0 && wl<spacing))
         throw std::invalid_argument(o.name+": no physical Bragg reflection");
     double th=asin(wl/spacing);
-    Complex f=energy>=5000?scattering<CromerTable>("SI",energy):scattering<NffTable>("si_crystal",energy);
-    // Cromer-Mann neutral silicon form factor, sin(theta)/lambda in inverse angstroms.
     double s2=0.01/(spacing*spacing);
-    double form=6.2915*exp(-2.4386*s2)+3.0353*exp(-32.3337*s2)+1.9891*exp(-0.6785*s2)+1.541*exp(-81.6937*s2)+1.1407;
-    Complex lattice{};
-    for(auto site:{V(0),V(0,.5,.5),V(.5,0,.5),V(.5,.5,0)})
-        for(double offset:{0.,.25}) lattice+=std::polar(1.,2*pi*glm::dot(site+V(offset),hkl));
-    Complex zero=8.*f,h=(f+form-14.)*lattice,hcpl=(f+form-14.)*std::conj(lattice);
+    Complex zero{},h{},hcpl{};
+    auto atoms = [&](const Atom& atom, const std::vector<V>& sites) {
+        Complex f=energy>=5000?scattering<CromerTable>(atom.symbol,energy)
+                              :scattering<NffTable>(atom.z==14?"si_crystal":atom.symbol,energy);
+        auto& coeff=atom.coefficients;
+        double form=0;
+        for (int i=0;i<8;i+=2) form+=coeff[i]*exp(-coeff[i+1]*s2);
+        form+=coeff[8];
+        Complex lattice{};
+        for (V site:sites) lattice+=std::polar(1.,2*pi*glm::dot(site,hkl));
+        zero+=double(sites.size())*f;
+        h+=(f+form-double(atom.z))*lattice;
+        hcpl+=(f+form-double(atom.z))*std::conj(lattice);
+    };
+    if (first) {
+        std::vector<V> left,right;
+        for (V site:{V(0),V(0,.5,.5),V(.5,0,.5),V(.5,.5,0)}) {
+            left.push_back(site);
+            if (first==second) left.push_back(site+V(.25));
+            else right.push_back(site+V(.25));
+        }
+        atoms(*first,left);
+        if (!right.empty()) atoms(*second,right);
+    } else if (type==5) {
+        atoms(Si,{{.5299,.5299,.6666667},{.4701,0,.3333333},{0,.4701,1}});
+        atoms(O,{{.4136,.2676,.452433},{-.146,-.4136,.7857667},{.7324,.146,.1191},
+                 {.146,-.2676,.2142333},{.5864,-.146,.547566},{.2676,.4136,-.1191}});
+    } else {
+        std::vector<V> al,be,si,oxygen;
+        for (double z:{.25,.75}) {
+            al.emplace_back(.3333,.6666,z);
+            al.emplace_back(.6666,.3333,z);
+            for (V site:{V(.5,0,z),V(0,.5,z),V(.5,.5,z)}) be.push_back(site);
+        }
+        auto orbit = [](std::vector<V>& sites, double x,double y,double z) {
+            for (double sign:{1.,-1.}) for (V point:{V(sign*x,sign*y,z),V(sign*y,sign*x,z+.5)}) {
+                for (int i=0;i<3;i++) {
+                    sites.push_back(point);
+                    point=V(-point.y,point.x-point.y,point.z);
+                }
+            }
+        };
+        orbit(si,.388,.116,0);
+        orbit(oxygen,.311,.237,0);
+        orbit(oxygen,.499,.146,.145);
+        orbit(oxygen,.499,.146,-.145);
+        atoms(Al,al); atoms(Be,be); atoms(Si,si); atoms(O,oxygen);
+    }
     o.set("structureFactorReF0",zero.real()); o.set("structureFactorImF0",zero.imag());
     o.set("structureFactorReFH",h.real()); o.set("structureFactorImFH",h.imag());
     o.set("structureFactorReFHC",hcpl.real()); o.set("structureFactorImFHC",hcpl.imag());
-    o.set("dSpacing2",spacing);o.set("unitCellVolume",a*a*a);
-    if(abs(lattice)<1e-4) throw std::invalid_argument(o.name+": forbidden silicon reflection");
+    o.set("dSpacing2",spacing);o.set("unitCellVolume",volume);
+    if(abs(h)<1e-4 || abs(hcpl)<1e-4) throw std::invalid_argument(o.name+": forbidden crystal reflection");
     // Match the median of the development reference's sampled sigma rocking curve.
-    double gamma=2.817938e-6f*wl*wl/(pi*a*a*a);
-    double scale=gamma/sin(2*th),delta=scale*zero.real(),step=scale*abs(h)/10;
+    double gamma=2.817938e-6f*wl*wl/(pi*volume);
+    double offset=o.get("offsetAngle")*pi/180;
+    if (abs(offset)>=th) throw std::invalid_argument(o.name+": invalid Bragg asymmetry");
+    double b=sin(th-offset)/sin(th+offset);
+    double scale=gamma/sin(2*th),delta=scale*zero.real()*(1+1/b)/2,step=scale*abs(h)/sqrt(b)/10;
     std::array<double,120> cumulative;
     double total=0;
     for(int i=0;i<120;i++){
         double d=delta+(i-59)*step;
-        Complex eta=(gamma*zero-d*sin(2*(th+d)))/(gamma*sqrt(h*hcpl));
+        Complex eta=(gamma*zero*((1+b)/2)-b*d*sin(2*(th+d)))/(gamma*sqrt(b)*sqrt(h*hcpl));
         total+=norm(eta-std::copysign(1.,eta.real())*sqrt(eta*eta-1.));
         cumulative[i]=total;
     }
@@ -177,22 +253,49 @@ struct Beam {
     M axes;
     double energy;
 
-    void sx700(Object& mirror,Object& g){
+    // Both individual gratings and external SX700 pairs use the same
+    // in-plane grating equation. Angles below are grazing angles in radians.
+    std::pair<double,double> angles(Object& g) {
+        const int movement = g.get("elementMovement", g.get("gratingMount",
+            attr(g.param("cFactor"),"enabled")=="F" || !g.param("cFactor") ? 0 : 3));
+        double design = energy;
         const double q=hc*g.get("lineDensity")*g.get("orderDiffraction")/energy;
         double ga,gb;
-        if(attr(g.param("cFactor"),"enabled")=="F" || !g.param("cFactor")){
+        if (movement == 1) {
+            ga = (90 - g.get("alpha")) * deg;
+            gb = acos(cos(ga) - q);
+        } else if (movement == 4) {
+            double blaze = g.get("blazeAngle") * deg;
+            double mid = asin(q / (2 * sin(blaze)));
+            ga = mid - blaze;
+            gb = mid + blaze;
+        } else if (movement == 5) {
+            ga = (90 - g.get("alpha")) * deg;
+            gb = (90 + g.get("beta")) * deg;
+            if (q != 0) design = q * energy / (cos(ga) - cos(gb));
+        } else if (movement == 0) {
             double half=(180-g.get("deviationAngle"))*deg/2;
             double offset=asin(q/(2*sin(half)));
             ga=half-offset; gb=half+offset;
-            g.set("cFactor",sin(gb)/sin(ga));
-        }else{
+        } else if (movement == 2 || movement == 3) {
             double c=g.get("cFactor"),a=(c-1)*(c+1),cq=c*q;
             if(c<=0 || a*q<=0) throw std::invalid_argument(g.name+": incompatible cFactor and diffraction order");
             double t=q/a-cq*cq/(fabs(a)*(hypot(a,cq)+fabs(a)));
             ga=2*asin(sqrt(t/2)); gb=2*asin(sqrt((t+q)/2));
-        }
-        if(!(ga>0 && gb>0 && ga+gb<std::numbers::pi/2))
+        } else throw std::invalid_argument(g.name + ": unsupported grating movement");
+        if(!(ga>0 && gb>0 && ga+gb<std::numbers::pi && std::isfinite(design) && design>0))
             throw std::invalid_argument(g.name+": invalid grazing incidence at "+std::to_string(energy)+" eV");
+        if (movement != 2 && movement != 3) g.set("cFactor",sin(gb)/sin(ga));
+        g.set("alpha",90-ga/deg);g.set("beta",gb/deg-90);
+        g.set("azimuthalAlpha",90-ga/deg);g.set("azimuthalBeta",gb/deg-90);
+        g.set("grazingAlpha",ga/deg);g.set("grazingBeta",gb/deg);
+        g.set("grazingDeviationAngle",(ga+gb)/deg);g.set("deviationAngle",180-(ga+gb)/deg);
+        g.set("calculatedPhotonEnergy",design);g.set("designEnergyMounting",design);
+        return {ga,gb};
+    }
+
+    void sx700(Object& mirror,Object& g){
+        auto [ga,gb] = angles(g);
         double psi=g.get("premirrorMountPsi0")*deg, theta=(ga+gb+psi)/2;
         double az=(g.get("azimuthalAngle")-180)*deg;
         M plane=axes*roll(az);
@@ -223,18 +326,23 @@ struct Beam {
         g.pose(pos,plane*pitch(gb+psi)*roll(std::numbers::pi));
         axes=plane*pitch(psi)*roll(-az);
         g.pose(pos,axes,true);
-        g.set("distancePreceding",drift);g.set("alpha",90-ga/deg);g.set("beta",gb/deg-90);
-        g.set("azimuthalAlpha",90-ga/deg);g.set("azimuthalBeta",gb/deg-90);
-        g.set("grazingAlpha",ga/deg);g.set("grazingBeta",gb/deg);
-        g.set("grazingDeviationAngle",(ga+gb)/deg);g.set("deviationAngle",180-(ga+gb)/deg);
-        g.set("calculatedPhotonEnergy",energy);g.set("designEnergyMounting",energy);
+        g.set("distancePreceding",drift);
     }
     void place(Object& o){
         bool screen=o.type=="ImagePlane" || o.type=="ImagePlaneBundle";
         double distance=screen?o.get("distanceImagePlane",o.get("currentPosition")):o.get("distancePreceding");
         double a=o.get("azimuthalAngle")*deg;
         double t=o.get("grazingIncAngle")*deg;
-        if(o.type=="Crystal" || o.type=="Cylindrical Crystal") t=silicon(o,energy);
+        if (o.type == "Plane Grating" || o.type == "Spherical Grating" || o.type == "Toroidal Grating") {
+            auto [ga,gb] = angles(o);
+            pos += axes[2] * distance;
+            const M plane = axes * roll(a);
+            o.pose(pos, plane * pitch(ga));
+            axes = plane * pitch(ga+gb) * roll(-a);
+            o.pose(pos, axes, true);
+            return;
+        }
+        if(o.type=="Crystal" || o.type=="Cylindrical Crystal") t=crystalAngle(o,energy);
         resolveMirrorSurface(o, t);
         M frame=axes*roll(a)*pitch(t);
         V hit=pos+axes[2]*distance;
@@ -264,10 +372,22 @@ std::string resolveText(std::string text, const Parameters& updates){
     doc.parse<rapidxml::parse_non_destructive>(text.data());
     auto lab=doc.first_node("lab");
     auto line=lab?lab->first_node("beamline"):nullptr;
-    if(!line || line->first_node("group")) throw std::invalid_argument("Expected an ungrouped beamline");
+    if (!line) throw std::invalid_argument("Expected a beamline");
     std::map<const char*,std::pair<size_t,std::string>> edits;
     std::vector<Object> objects;
-    for(auto n=line->first_node("object");n;n=n->next_sibling("object")) objects.emplace_back(n,edits);
+    // Group transforms are applied by the native scene graph at compile
+    // time. Keep calculated element poses in the authored local frame.
+    std::vector<Node*> parents;
+    auto collect = [&](auto&& recurse, Node* parent) -> void {
+        for (auto n=parent->first_node(); n; n=n->next_sibling()) {
+            const std::string_view kind(n->name(),n->name_size());
+            if (kind=="object") {
+                objects.emplace_back(n,edits);
+                parents.push_back(parent);
+            } else if (kind=="group") recurse(recurse,n);
+        }
+    };
+    collect(collect,line);
     if(objects.empty()) throw std::invalid_argument("No RML objects");
     for (const auto& [id, value] : updates) {
         auto& [name,key] = id;
@@ -288,7 +408,10 @@ std::string resolveText(std::string text, const Parameters& updates){
         auto& o=objects[i];
         if(o.type=="Plane Mirror" && o.get("systemMount")==1){
             if(i+1==objects.size() || objects[i+1].type!="Plane Grating") throw std::invalid_argument(o.name+": missing grating");
-            beam.sx700(o,objects[++i]);
+            if (parents[i] != parents[i+1]) throw std::invalid_argument(o.name+": split SX700 group");
+            auto& g = objects[i+1];
+            if (g.get("elementMovement") == 2 || g.get("systemMount",1)==0) beam.place(o);
+            else { beam.sx700(o,g); ++i; }
         }else beam.place(o);
     }
     // Preserve all unmodified XML verbatim, including unknown extension fields.

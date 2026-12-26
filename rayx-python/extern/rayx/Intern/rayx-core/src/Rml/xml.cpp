@@ -400,6 +400,14 @@ bool paramMaterial(const rapidxml::xml_node<>* node, Material* out) {
         return false;
     }
 
+    // Beryl has a crystal structure but no Fresnel substrate table. Crystal
+    // diffraction uses its imported structure factors, never a mirror fallback.
+    if (std::string_view(str) == "BERYL" && node->first_attribute("type") &&
+        (std::string_view(node->first_attribute("type")->value()) == "Crystal" ||
+         std::string_view(node->first_attribute("type")->value()) == "Cylindrical Crystal")) {
+        *out = Material::VACUUM;
+        return true;
+    }
     return materialFromString(str, out);
 }
 

@@ -61,6 +61,7 @@ struct BehaviourTypes {
         double m_dSpacing2;
         double m_unitCellVolume;
         double m_offsetAngle;
+        double m_spacingGradient = 0;  // fractional change per mm along local Z
 
         double m_structureFactorReF0;
         double m_structureFactorImF0;

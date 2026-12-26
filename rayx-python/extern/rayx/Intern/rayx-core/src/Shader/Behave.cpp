@@ -20,7 +20,12 @@ namespace rayx {
 RAYX_FN_ACC
 void behaveCrystal(detail::Ray& __restrict ray, const Behaviour::Crystal& __restrict crystal, const CollisionPoint& __restrict col) {
     double theta0    = getTheta(ray.direction, col.normal, crystal.m_offsetAngle);
-    double bragg     = getBraggAngle(ray.energy, crystal.m_dSpacing2);
+    const double spacing = crystal.m_dSpacing2 * (1.0 + col.hitpoint.z * crystal.m_spacingGradient);
+    double bragg = getBraggAngle(ray.energy, spacing);
+    if (!(spacing > 0 && bragg > std::fabs(crystal.m_offsetAngle))) {
+        terminateRay(ray.event_type, EventType::Absorbed);
+        return;
+    }
     double asymmetry = -getAsymmetryFactor(bragg, crystal.m_offsetAngle);
 
     double polFactorS = 1.0;
