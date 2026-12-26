@@ -190,6 +190,7 @@ inline ComplexFresnelCoeffs computeSingleCoatingReflectance(const complex::Compl
     return {r_s, r_p};
 }
 
+template <int MaxFilms = 1000>
 RAYX_FN_ACC
 inline ComplexFresnelCoeffs computeMultilayerReflectance(
     const complex::Complex incidentAngle, const double wavelength, int numLayers,
@@ -197,8 +198,7 @@ inline ComplexFresnelCoeffs computeMultilayerReflectance(
     const complex::Complex* __restrict iors, // Vacuum, films, substrate
     const double* roughnesses = nullptr, double substrateRoughness = 0
 ) {
-    constexpr int MAX_ANGLES = 1002;  // At most 1000 films plus vacuum and substrate
-    complex::Complex thetas[MAX_ANGLES];
+    complex::Complex thetas[MaxFilms + 2];
 
     // Einfallswinkel in den einzelnen Schichten
     thetas[0] = incidentAngle;

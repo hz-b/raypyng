@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import math
 from dataclasses import asdict, dataclass, replace
-from functools import lru_cache
+from functools import lru_cache, partial
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from pprint import pformat
@@ -342,10 +342,7 @@ def _converge(evaluate, initial, fixed):
     )
 
 
-@lru_cache(maxsize=256)
-def _solve_cached(
-    grax, grax_version, optical_inputs, fourier_orders, x_resolution_nm, z_resolution_nm
-):
+def _solve(grax, grax_version, optical_inputs, fourier_orders, x_resolution_nm, z_resolution_nm):
     params = dict(optical_inputs)
     order = params["diffraction_order"]
     overrides = dict(
@@ -453,6 +450,7 @@ def compute_grating_efficiency(
     fourier_orders=None,
     x_resolution_nm=None,
     z_resolution_nm=None,
+    graxpy_cache=True,
 ) -> dict[str, dict]:
     """Compute one converged nominal efficiency for each grating in the prepared point."""
     return _compute(
@@ -461,10 +459,19 @@ def compute_grating_efficiency(
         fourier_orders,
         x_resolution_nm,
         z_resolution_nm,
+        graxpy_cache=graxpy_cache,
     )
 
 
-def _compute(rml_path, params, fourier_orders=None, x_resolution_nm=None, z_resolution_nm=None):
+def _compute(
+    rml_path,
+    params,
+    fourier_orders=None,
+    x_resolution_nm=None,
+    z_resolution_nm=None,
+    *,
+    graxpy_cache=True,
+):
     if not params:
         return {}
     try:
@@ -477,19 +484,24 @@ def _compute(rml_path, params, fourier_orders=None, x_resolution_nm=None, z_reso
         names = ", ".join(grating["name"] for grating in params)
         raise ImportError(f"{rml_path}: grating {names}: {exc}. {_OPT_OUT}") from exc
     grax_version = graxpy_version()
+    identity = None
+    if graxpy_cache and grax_version and getattr(grax, "__file__", None):
+        from ._graxpy_cache import get_or_solve, solver_identity
+
+        try:
+            identity = solver_identity(grax)
+        except OSError:
+            pass
     results = {}
     for grating in params:
         name = grating["name"]
         inputs = tuple((key, value) for key, value in grating.items() if key != "name")
         try:
-            results[name] = _solve_cached(
-                grax,
-                grax_version,
-                inputs,
-                fourier_orders,
-                x_resolution_nm,
-                z_resolution_nm,
-            ).copy()
+            args = (grax_version, inputs, fourier_orders, x_resolution_nm, z_resolution_nm)
+            solve = partial(_solve, grax, *args)
+            # Bump the schema for changes to RayPyNG's solver or result semantics.
+            key = (1, identity, CONVERGENCE_POLICY, _VLS_POSITIONS, args)
+            results[name] = get_or_solve(key, solve) if identity else solve()
         except Exception as exc:
             raise RuntimeError(
                 f"graxpy failed for grating {name} in {rml_path}: {exc}. {_OPT_OUT}"

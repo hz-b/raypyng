@@ -321,8 +321,9 @@ def test_convergence_accepts_small_absolute_error_and_bounds_failure():
 @pytest.mark.parametrize(
     "mode, expected", [(None, [False]), (True, [True]), (False, [])]
 )
+@pytest.mark.parametrize("cache", [True, False])
 def test_rayx_point_passes_graxpy_mode_after_preparation(
-    tmp_path, monkeypatch, mode, expected
+    tmp_path, monkeypatch, mode, expected, cache
 ):
     from raypyng import graxpy_efficiency, rayx_runner
     from raypyng.simulate import run_rml_func_rayx
@@ -342,6 +343,8 @@ def test_rayx_point_passes_graxpy_mode_after_preparation(
 
     def compute(*a, required, **k):
         assert events == ["prepare"]
+        assert k["graxpy_cache"] is cache
+        assert k.get("overrides") == (None if cache else {"PG": 0.7})
         calls.append(required)
         return {}
 
@@ -360,6 +363,8 @@ def test_rayx_point_passes_graxpy_mode_after_preparation(
         None,
         None,
     )
+    if not cache and mode is not False:
+        point += (None, "native", False, {"PG": 0.7})
     run_rml_func_rayx((point, []))
     assert calls == expected
     assert events == ["prepare", "load"]

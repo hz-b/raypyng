@@ -193,45 +193,37 @@ class PostProcess:
         weights /= weights.max()
         total = weights.sum()
         effective = total**2 / (weights @ weights)
-        if effective >= 100:
-            # Use the central 99.8% of the intensity to set the bin range.
-            # A broad tail of nearly extinguished rays must not set the
-            # bin width for a narrow Bragg or slit-limited peak.
-            order = np.argsort(energies)
-            cdf = np.cumsum(weights[order]) / total
-            lo, hi = np.interp([0.001, 0.999], cdf, energies[order])
-            if hi == lo:
-                return 0.0
-            counts, edges = np.histogram(
-                energies,
-                bins=max(30, int(np.sqrt(effective))),
-                range=(lo, hi),
-                weights=weights,
-            )
-            half = counts.max() / 2
-            above = np.flatnonzero(counts > half)
-            if above.size >= 2:
-                centers = (edges[:-1] + edges[1:]) / 2
-                first, last = above[0], above[-1]
-                lower = (
-                    edges[0]
-                    if first == 0
-                    else np.interp(
-                        half, counts[first - 1 : first + 1], centers[first - 1 : first + 1]
-                    )
-                )
-                upper = (
-                    edges[-1]
-                    if last == counts.size - 1
-                    else np.interp(
-                        half, counts[last : last + 2][::-1], centers[last : last + 2][::-1]
-                    )
-                )
-                return float(upper - lower)
-
         mean = np.average(energies, weights=weights)
         sigma = np.sqrt(np.average((energies - mean) ** 2, weights=weights))
-        return 2 * np.sqrt(2 * np.log(2)) * sigma
+        if effective < 100:
+            return 2 * np.sqrt(2 * np.log(2)) * sigma
+
+        # Smooth counting noise before locating the outer half-height crossings.
+        # Silverman's rule uses the IQR to limit the influence of weak tails.
+        order = np.argsort(energies)
+        cdf = np.cumsum(weights[order]) / total
+        lo, q1, q3, hi = np.interp([0.001, 0.25, 0.75, 0.999], cdf, energies[order])
+        # For separated peaks the global spread includes the gap. Limit it
+        # using the shortest quartile span (0.637 sigma for a Gaussian).
+        quantiles = np.interp(np.linspace(0.01, 0.99, 99), cdf, energies[order])
+        span = np.min(quantiles[25:] - quantiles[:-25])
+        scale = min(sigma, (q3 - q1) / 1.349)
+        if span > 0:
+            scale = min(scale, span / 0.637)
+        if hi <= lo or scale <= 0:
+            return 0.0
+        bandwidth = 0.9 * scale * effective ** (-0.2)
+        bins = int(np.clip(np.ceil(5 * (hi - lo) / bandwidth), 64, 4096))
+        counts, _ = np.histogram(energies - lo, bins=bins, range=(0, hi - lo), weights=weights)
+        step = (hi - lo) / bins
+        radius = int(np.ceil(4 * bandwidth / step))
+        kernel = np.exp(-0.5 * (np.arange(-radius, radius + 1) * step / bandwidth) ** 2)
+        profile = np.convolve(np.pad(counts, radius), kernel, mode="same")
+        half = profile.max() / 2
+        first, last = np.flatnonzero(profile >= half)[[0, -1]]
+        left = (half - profile[first - 1]) / (profile[first] - profile[first - 1])
+        right = (half - profile[last + 1]) / (profile[last] - profile[last + 1])
+        return float((last - first + 2 - left - right) * step)
 
     def _extract_fwhm(self, rays, weights=None):
         """Width between the outer half-height crossings on Ray-UI's fixed grid."""

@@ -422,6 +422,7 @@ class Simulate:
         graxpy_x_resolution_nm=None,
         graxpy_z_resolution_nm=None,
         grating_efficiency_overrides=None,
+        graxpy_cache=True,
         **kwargs,
     ) -> None:
         """Initialize the class with a rml file
@@ -441,6 +442,8 @@ class Simulate:
             engine (str, optional): simulation engine to use. ``"ray-ui"`` (default)
                 or ``"rayx"`` (requires ``pip install rayx``). Rayx automatically
                 resolves SX700 PGM geometry from the RML mount markers.
+            graxpy_cache (bool): Reuse GraxPy results across scans. Set False to
+                recompute each efficiency without reading or writing cached results.
             graxpy_efficiency (bool | None, optional): Rayx grating efficiency.
                 None detects gratings automatically, True requires a grating, and
                 False opts out. Ray-UI computes efficiency internally.
@@ -539,6 +542,9 @@ class Simulate:
             "RawRaysIncoming",  # possible exports when RAY-UI analysis is not active
             "RawRaysOutgoing",
         ]
+        if not isinstance(graxpy_cache, bool):
+            raise TypeError("graxpy_cache must be a bool")
+        self.graxpy_cache = graxpy_cache
         self.graxpy_efficiency = graxpy_efficiency
         self.graxpy_fourier_orders = graxpy_fourier_orders
         self.graxpy_x_resolution_nm = graxpy_x_resolution_nm
@@ -1567,9 +1573,8 @@ class Simulate:
             )
             self._completed_repeat_count = self._repeat_state["rounds"]
             self.logger.info("Done with the cleanup")
-            if self.analyze is False and self.raypyng_analysis is True:
-                self.logger.info("Create Pandas Recap Files")
-                self._create_results_dataframe()
+            self.logger.info("Create Pandas Recap Files")
+            self._create_results_dataframe()
             self._write_analysis_metadata_file()
         elif self.analyze:
             self.logger.info("Create RAY-UI recap files")
@@ -2361,7 +2366,8 @@ class Simulate:
                     ).generate_state(1)[0]
                 )
             )
-            simulation_params = (simulation_params[0] + (seed, self.rayx_prepare), exp_list)
+            options = (seed, self.rayx_prepare, self.graxpy_cache)
+            simulation_params = (simulation_params[0] + options, exp_list)
         if self.grating_efficiency_overrides:
             point = RMLFile(rml_file_path)
             energy = float(point.sources()[0].photonEnergy.cdata)
@@ -2759,6 +2765,9 @@ def run_rml_func_rayx(parameters):
     from .rayx_runner import RayXAPI, _resolve_rayx_rml
 
     seed, preparation, *overrides = rayx_options or (None, "native")
+    cache = True
+    if overrides and isinstance(overrides[0], bool):
+        cache = overrides.pop(0)
     if preparation == "native":
         scan_key = _resolve_rayx_rml(rml_filename)
     elif preparation != "direct":
@@ -2770,6 +2779,7 @@ def run_rml_func_rayx(parameters):
         corrections = export_efficiencies(
             rml_filename,
             required=graxpy_efficiency is True,
+            graxpy_cache=cache,
             user_efficiency=efficiency,
             **({"overrides": overrides[0]} if overrides else {}),
             fourier_orders=graxpy_fourier_orders,

@@ -399,6 +399,6 @@ class RayXAPI:
         out = self.outgoing(element_name, export_type)
         filename = os.path.join(export_path, f"{data_prefix}{element_name}-{export_type}.csv")
         with open(filename, "w") as f:
-            f.write("# rayx export\n")
+            f.write("sep=\t\n")
             f.write("\t".join(out.columns) + "\n")
         out.to_csv(filename, sep="\t", index=False, header=False, mode="a")

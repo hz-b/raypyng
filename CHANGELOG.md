@@ -3,6 +3,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [2.0.0rc1] - 26 December 2026
+
+- RayPyNG supports native RayX geometry preparation, selective event recording and CPU worker scheduling with compatible RayX builds.
+- The bundled RayX source includes faster short multilayer reflections and updated grating and crystal geometry. Build the native extension separately to use these engine changes.
+- Scan output formats are aligned across Ray-UI and RayX. Weighted bandwidth estimates use smoothed half-height crossings for well-sampled spectra.
+
+- RayX scans now share GraxPy efficiencies across workers and projects for the current user. Set `graxpy_cache=False` on `Simulate` to recompute without reading or writing saved results.
+
 ## [2.0.0a8] - 22-December-2026
 
 - Ray-UI raw-ray postprocessing now uses the native fixed-grid width, intensity and energy weighting, and divergence angles. Scalar export and beam-waist readers handle native output fields.

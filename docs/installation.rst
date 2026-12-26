@@ -211,3 +211,28 @@ unsupported grating, missing model input, or failed convergence stops the point
 with an error. For manual numerical control, set ``graxpy_fourier_orders``,
 ``graxpy_x_resolution_nm``, or ``graxpy_z_resolution_nm`` on
 :class:`~raypyng.Simulate`. Settings left at ``None`` are selected by convergence.
+
+Caching GraxPy efficiencies
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+RayPyNG shares computed grating efficiencies across RayX workers, scans and
+projects for the current user. This is enabled by default. A change to the
+optical inputs, solver settings, GraxPy version or packaged material data
+triggers a new calculation. The cache stores only solver results. Ray tracing
+and detector analysis still run for each scheduled point.
+
+To rerun an existing scan with fresh efficiency calculations, use::
+
+    sim = Simulate("beamline.rml", engine="rayx", graxpy_cache=False)
+    # Configure parameters and exports as usual.
+    sim.run(force=True)
+
+``force=True`` alone reruns the scan and allows reuse of efficiencies.
+``graxpy_cache=False`` skips all result cache reads and writes and leaves
+saved entries intact. It keeps grating losses enabled.
+
+The cache lives in the user's cache directory under ``raypyng/graxpy`` on
+macOS and Linux and ``raypyng/Cache/graxpy`` under local application data
+on Windows. If storage is unavailable or an entry is damaged, RayPyNG
+recomputes the efficiency. Remove the directory while no scans are running
+to reclaim space.

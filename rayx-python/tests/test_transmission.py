@@ -119,3 +119,41 @@ def test_inactive_top_layer_is_not_imported(tmp_path):
     _, b = trace(zero_thickness)
     np.testing.assert_array_equal(a.path_id, b.path_id)
     np.testing.assert_allclose(a.intensity, b.intensity, rtol=1e-10, atol=1e-12)
+
+
+def test_multilayer_short_stack_boundary(tmp_path):
+    """Splitting a smooth film into identical sublayers preserves the field."""
+    tree = ET.parse(FIXTURE)
+    beamline = tree.find('beamline')
+    source, mirror = beamline.findall('object')[:2]
+    assert mirror.get('name') == 'M1'
+    for obj in beamline.findall('object')[2:]:
+        beamline.remove(obj)
+    source.find("param[@id='numberRays']").text = '128'
+    mirror.find("param[@id='surfaceCoating']").text = '2'
+    for field in ('roughnessCoating1', 'roughnessCoating2', 'roughnessSubstrate'):
+        mirror.find(f"param[@id='{field}']").text = '0'
+    material = mirror.findtext("param[@id='materialCoating2']")
+    thickness = float(mirror.findtext("param[@id='thicknessCoating2']"))
+    reference = None
+    for layers in (2, 8, 9):
+        mirror.find("param[@id='numberLayer']").text = str(layers)
+        for i in range(2, layers + 1):
+            for key, value in [('materialCoating', material),
+                               ('thicknessCoating', thickness / (layers - 1)),
+                               ('roughnessCoating', 0)]:
+                name = f'{key}{i}'
+                node = mirror.find(f"param[@id='{name}']")
+                if node is None:
+                    node = ET.SubElement(mirror, 'param', id=name, enabled='T')
+                node.text = str(value)
+        path = tmp_path / f'stack-{layers}.rml'
+        tree.write(path)
+        _, frame = trace(path)
+        rays = frame[(frame.object_id == 1) & (frame.event_type == 2)]
+        fields = rays[[f'electric_field_{axis}' for axis in 'xyz']].to_numpy()
+        assert len(fields) and np.isfinite(fields).all()
+        if reference is None:
+            reference = fields
+        else:
+            np.testing.assert_allclose(fields, reference, rtol=1e-10, atol=1e-12)

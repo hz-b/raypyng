@@ -149,6 +149,23 @@ void behaveGrating(detail::Ray& __restrict ray, const Behaviour::Grating& __rest
     ray.electric_field = calcPolaririzationMatrix(incident, ray.direction, col.normal, unity) * ray.electric_field;
 }
 
+// Keep short stacks small without reducing the maximum supported film count.
+template <int MaxFilms>
+RAYX_FN_ACC
+inline ComplexFresnelCoeffs multilayerAmplitude(const Coating::MultilayerCoating& films,
+                                              complex::Complex incidentAngle, double energy, int material,
+                                              const int* materialIndices, const double* materialTable) {
+    const int n = films.numLayers;
+    complex::Complex iors[MaxFilms + 2];
+    iors[0] = getRefractiveIndex(energy, -1, materialIndices, materialTable);
+    iors[n + 1] = getRefractiveIndex(energy, material, materialIndices, materialTable);
+    for (int i = 0; i < n; ++i) {
+        iors[i + 1] = getRefractiveIndex(energy, films.material[i], materialIndices, materialTable);
+    }
+    return computeMultilayerReflectance<MaxFilms>(incidentAngle, energyToWaveLength(energy), n,
+        films.thickness, iors, films.roughness, films.substrateRoughness);
+}
+
 RAYX_FN_ACC
 void behaveMirror(detail::Ray& __restrict ray, const CollisionPoint& __restrict col, const Coating& __restrict coating, const int material,
                   const int* __restrict materialIndices, const double* __restrict materialTable) {
@@ -196,24 +213,12 @@ void behaveMirror(detail::Ray& __restrict ray, const CollisionPoint& __restrict 
         ray.electric_field = polmat * ray.electric_field;
         ray.order          = 0;
     } else if (coating.is<Coating::MultilayerCoating>()) {
-        Coating::MultilayerCoating mlCoating = coating.get<Coating::MultilayerCoating>();
-        constexpr int vacuum_material        = -1;
-        const auto vacuum_ior                = getRefractiveIndex(ray.energy, vacuum_material, materialIndices, materialTable);
-        const auto substrate_ior             = getRefractiveIndex(ray.energy, material, materialIndices, materialTable);
-
-        const int n = mlCoating.numLayers;
-        complex::Complex iors[1002];
-
-        iors[0] = vacuum_ior;
-        for (int i = 0; i < n; ++i) { iors[i + 1] = getRefractiveIndex(ray.energy, mlCoating.material[i], materialIndices, materialTable); }
-        iors[n + 1] = substrate_ior;
-
-        const auto angle         = angleBetweenUnitVectors(-incident_vec, col.normal);
+        const auto& films = coating.get<Coating::MultilayerCoating>();
+        const auto angle = angleBetweenUnitVectors(-incident_vec, col.normal);
         const auto incidentAngle = complex::Complex(angle == 0.0 ? 1e-8 : angle, 0.0);
-
-        const double wavelength = energyToWaveLength(ray.energy);
-
-        const auto amplitude = computeMultilayerReflectance(incidentAngle, wavelength, n, mlCoating.thickness, iors, mlCoating.roughness, mlCoating.substrateRoughness);
+        const auto amplitude = films.numLayers <= 8
+            ? multilayerAmplitude<8>(films, incidentAngle, ray.energy, material, materialIndices, materialTable)
+            : multilayerAmplitude<1000>(films, incidentAngle, ray.energy, material, materialIndices, materialTable);
 
         const auto polmat  = calcPolaririzationMatrix(incident_vec, reflect_vec, col.normal, amplitude);
         ray.electric_field = polmat * ray.electric_field;
