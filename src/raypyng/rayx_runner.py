@@ -2,6 +2,7 @@ import os
 import secrets
 import shutil
 import tempfile
+import threading
 import xml.etree.ElementTree as ET
 from copy import deepcopy
 
@@ -36,6 +37,28 @@ def _require_rayx(*, native=False):
 _RAYUI_DEFAULT_CURRENT_A = 0.1
 
 
+_worker_geometry = threading.local()
+
+
+def _energy_scan_key(path, rayx):
+    """Cache one energy-only template per worker, never its results or RNG."""
+    if not getattr(rayx, "passive_monitors", False) or not hasattr(
+        getattr(rayx, "Beamline", None), "set_photon_energy"
+    ):
+        return None
+    root = ET.parse(path).getroot()
+    source = root.find("./beamline/object")
+    if source is None or source.get("type") not in {"Simple Undulator", "Dipole"}:
+        return None
+    energy = source.find("param[@id='photonEnergy']")
+    if energy is None or root.find(".//group") is not None:
+        return None
+    if any(p.get("id", "").endswith("File") and p.text for p in root.iter("param")):
+        return None
+    energy.text = ""
+    return os.getpid(), rayx.core, path.parent.resolve(), ET.tostring(root)
+
+
 def _resolve_rayx_rml(rml_path):
     """Replace a generated simulation point only after successful native resolution."""
     from pathlib import Path
@@ -43,11 +66,13 @@ def _resolve_rayx_rml(rml_path):
 
     rayx = _require_rayx(native=True)
     path = Path(rml_path)
+    key = _energy_scan_key(path, rayx)
     resolved = rayx.resolve_rml(str(path))
     with TemporaryDirectory(dir=path.parent) as folder:
         result = Path(folder) / path.name
         result.write_text(resolved, encoding="utf-8")
         result.replace(path)
+    return key
 
 
 def _patch_source_params(rml_path, preserve_flux=False):
@@ -194,6 +219,7 @@ class RayXAPI:
         self._monitor_exports = {}
         self._trace_seed = seed
         self._normalization = None
+        self.scan_key = None
 
     def load(self, rml_path):
         rayx = _require_rayx()
@@ -207,7 +233,30 @@ class RayXAPI:
             self._monitor_prefixes = _separate_crystal_monitors(
                 patched.name, passive=getattr(rayx, "passive_monitors", False)
             )
-            self._set_beamline(rayx.import_beamline(patched.name), rayx)
+            if self.scan_key is None:
+                beamline = rayx.import_beamline(patched.name)
+            else:
+                root = ET.parse(patched.name)
+                src = root.find("./beamline/object")
+                monitors = tuple(
+                    obj.get("name") for obj in root.findall(".//object[@rayxPassiveMonitor]")
+                )
+                key = self.scan_key, monitors
+                cached = getattr(_worker_geometry, "entry", None)
+                _worker_geometry.entry = None
+                if cached is not None and cached[0] == key:
+                    beamline = cached[1]
+                    beamline.set_photon_energy(float(src.findtext("param[@id='photonEnergy']")))
+                    # These fields have already been converted to engine units.
+                    for name in ("energySpread", "photonFlux"):
+                        value = src.findtext(f"param[@id='{name}']")
+                        if value:
+                            beamline.set_parameter(src.get("name"), name, float(value))
+                    beamline.update_geometry()
+                else:
+                    beamline = rayx.import_beamline(patched.name)
+                _worker_geometry.entry = (key, beamline)
+            self._set_beamline(beamline, rayx)
         self._rays_df = None
         self._monitor_exports.clear()
 

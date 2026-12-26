@@ -191,7 +191,7 @@ def test_native_default_never_starts_rayui(tmp_path, monkeypatch):
 def test_incompatible_native_build_fails_before_setup(monkeypatch, operation):
     import sys
     from pathlib import Path
-    from raypyng import Simulate
+    from raypyng.simulate import Simulate
     from raypyng.rayx_runner import _require_rayx
 
     old = SimpleNamespace(
@@ -222,3 +222,35 @@ def test_selected_output_same_as_full_trace():
     api.trace(record_objects=[target])
     assert set(api._rays_df.object_id) <= {0, len(api._beamline.elements)}
     pd.testing.assert_frame_equal(api.outgoing(target), expected)
+
+
+def test_worker_geometry_reuse_and_invalidation(tmp_path):
+    import gzip
+    import json
+    from pathlib import Path
+    from raypyng.rayx_runner import _resolve_rayx_rml
+
+    rayx = pytest.importorskip("rayx")
+    if not getattr(rayx, "passive_monitors", False):
+        pytest.skip("Needs native geometry sessions")
+    fixture = Path(__file__).parents[2] / "rayx-python/tests/res/cdr.json.gz"
+    with gzip.open(fixture) as stream:
+        rml = json.load(stream)["cases"]["001"]["rml"]
+    path = tmp_path / "scan.rml"
+    previous = None
+    for energy, rays in [(1900, 2048), (500, 2048), (3500, 1024)]:
+        path.write_text(rml.replace(">1900</param>", f">{energy}</param>", 1)
+                       .replace(">20000</param>", f">{rays}</param>", 1))
+        cached = RayXAPI(seed=105, threads=1)
+        cached.scan_key = _resolve_rayx_rml(path)
+        assert cached.scan_key is not None
+        cached.load(str(path))
+        if previous is not None:
+            assert (cached._beamline is previous) == (rays == 2048)
+        previous = cached._beamline
+        target = "DetectorAtFocus"
+        cached.trace(record_objects=[target])
+        fresh = RayXAPI(seed=105, threads=1)
+        fresh.load(str(path))
+        fresh.trace(record_objects=[target])
+        pd.testing.assert_frame_equal(cached.outgoing(target), fresh.outgoing(target), check_exact=True)

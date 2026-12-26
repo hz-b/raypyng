@@ -40,7 +40,15 @@ class RayXPool(ProcessPoolExecutor):
     def __init__(self, *, threads, **kwargs):
         # Set the limit before importing native libraries, including older
         # parallel wheels without a per-trace threads argument.
-        super().__init__(env={"OMP_NUM_THREADS": str(threads), "OMP_DYNAMIC": "FALSE"}, **kwargs)
+        env = {
+            "OMP_NUM_THREADS": str(threads),
+            "OMP_DYNAMIC": "FALSE",
+            "OPENBLAS_NUM_THREADS": "1",
+            "VECLIB_MAXIMUM_THREADS": "1",
+            "MKL_NUM_THREADS": "1",
+            "NUMEXPR_NUM_THREADS": "1",
+        }
+        super().__init__(env=env, **kwargs)
 
     def shutdown(self, wait=True, *, cancel_futures=False):
         super().shutdown(wait=wait, kill_workers=cancel_futures)

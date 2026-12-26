@@ -1008,7 +1008,9 @@ class Simulate:
             self.sp._write_value_to_param(param, value)
         write_rml = self.overwrite_rml or not os.path.exists(rml_path)
         point_rml = self.rml
-        if self._engine == "rayx":
+        if self._engine == "rayx" and (
+            self.rayx_prepare == "direct" or self.grating_efficiency_overrides
+        ):
             from .pgm import update_pgms
 
             point_rml = (
@@ -1347,7 +1349,7 @@ class Simulate:
             # second trace for coincident crystal monitors while retaining exports.
             requested = {name for name, _ in self._exports_list}
             events = min(events, len(sources) + len(requested))
-            if any(
+            if not getattr(self, "_passive_monitors", False) and any(
                 obj["name"] in requested and obj["type"] == "ImagePlaneBundle" for obj in objects
             ):
                 events += 2
@@ -1466,6 +1468,7 @@ class Simulate:
 
             rayx = _require_rayx(native=self.rayx_prepare == "native")
             self._selective_recording = getattr(rayx, "selective_recording", False)
+            self._passive_monitors = getattr(rayx, "passive_monitors", False)
         multiprocessing = self._resolve_multiprocessing_workers(multiprocessing)
         self._rayx_control = None
         adaptive = self._engine == "rayx" and self._worker_mode == "optimized"
@@ -2757,7 +2760,7 @@ def run_rml_func_rayx(parameters):
 
     seed, preparation, *overrides = rayx_options or (None, "native")
     if preparation == "native":
-        _resolve_rayx_rml(rml_filename)
+        scan_key = _resolve_rayx_rml(rml_filename)
     elif preparation != "direct":
         raise ValueError(f"Unknown RAYX preparation mode {preparation!r}")
     corrections = {}
@@ -2783,6 +2786,8 @@ def run_rml_func_rayx(parameters):
         threads=getattr(_rayui_worker, "rayx_threads", None),
     )
     try:
+        if preparation == "native" and scan_key is not None:
+            api.scan_key = scan_key
         api.load(rml_filename)
         if exports:
             api.trace(record_objects=[item[0] for item in exports])
