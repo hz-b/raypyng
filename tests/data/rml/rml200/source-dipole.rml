@@ -1,0 +1,72 @@
+<?xml version='1.0' encoding='utf-8'?>
+<lab>
+  <version>2.0.0</version>
+  <tracing>
+    <param id="numberRays">1000</param>
+    <param id="sourceRef">dipole</param>
+  </tracing>
+  <beamline>
+    <object uuid="dipole" name="dipole" type="Dipole">
+      <placement>
+        <param id="worldPosition" unit="mm">
+          <x>0.0</x>
+          <y>0.0</y>
+          <z>0.0</z>
+        </param>
+        <param id="worldXdirection">
+          <x>1.0</x>
+          <y>0.0</y>
+          <z>0.0</z>
+        </param>
+        <param id="worldYdirection">
+          <x>0.0</x>
+          <y>1.0</y>
+          <z>0.0</z>
+        </param>
+        <param id="worldZdirection">
+          <x>0.0</x>
+          <y>0.0</y>
+          <z>1.0</z>
+        </param>
+      </placement>
+      <sourceModel>
+        <emission model="dipole-radiation">
+          <electronBeam model="gaussian-twiss">
+            <param id="alphaX">-0.0051</param>
+            <param id="alphaY">-0.0121</param>
+            <param id="betaX" unit="mm">329.32099999999997</param>
+            <param id="betaY" unit="mm">1282.1</param>
+            <param id="electronEnergy" unit="eV">1720000000.0</param>
+            <param id="electronRelativeEnergySpread">0.0007</param>
+            <param id="etaPrimeX">1e-05</param>
+            <param id="etaPrimeY">1e-06</param>
+            <param id="etaX" unit="mm">-7.1000000000000005</param>
+            <param id="etaY" unit="mm">0.001</param>
+            <param id="horizontalEmittance" unit="mm.rad">6e-06</param>
+            <param id="ringCurrent" unit="A">0.1</param>
+            <param id="verticalEmittance" unit="mm.rad">1.2e-08</param>
+          </electronBeam>
+          <magneticStructure model="bending-magnet">
+            <param id="bendAngle" unit="rad">0.02</param>
+            <param id="bendingRadius" unit="mm">4350.0</param>
+          </magneticStructure>
+          <radiation model="classical-incoherent" />
+          <spectralSelection model="energy-window">
+            <param id="photonEnergy" unit="eV">100.0</param>
+            <param id="photonEnergyBandwidth" unit="eV">0.1</param>
+          </spectralSelection>
+          <acceptance model="angular-rectangle">
+            <param id="horizontalHalfWidth" unit="rad">0.0005</param>
+            <param id="verticalHalfWidth" unit="rad">0.0002</param>
+          </acceptance>
+        </emission>
+        <normalization model="electron-current" />
+        <polarization model="from-emission" />
+        <temporal model="gaussian-time">
+          <param id="meanTime" unit="s">0.0</param>
+          <param id="sigmaTime" unit="s">4.5e-11</param>
+        </temporal>
+      </sourceModel>
+    </object>
+  </beamline>
+</lab>

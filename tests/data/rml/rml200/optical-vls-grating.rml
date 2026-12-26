@@ -1,0 +1,109 @@
+<?xml version='1.0' encoding='utf-8'?>
+<lab>
+  <version>2.0.0</version>
+  <tracing>
+    <param id="numberRays">1000</param>
+  </tracing>
+  <beamline>
+    <object uuid="optical-vls-grating" name="optical-vls-grating" type="Optical Element">
+      <placement>
+        <param id="worldPosition" enabled="F" unit="mm">
+          <x>0</x>
+          <y>0</y>
+          <z>0</z>
+        </param>
+        <param id="worldXdirection" enabled="F">
+          <x>1</x>
+          <y>0</y>
+          <z>0</z>
+        </param>
+        <param id="worldYdirection" enabled="F">
+          <x>0</x>
+          <y>1</y>
+          <z>0</z>
+        </param>
+        <param id="worldZdirection" enabled="F">
+          <x>0</x>
+          <y>0</y>
+          <z>1</z>
+        </param>
+      </placement>
+      <opticalModel>
+        <design model="plane-vls-grating" surfaceRef="main">
+          <param id="designEnergy" unit="eV">1000</param>
+          <param id="objectDistance" unit="mm">10000</param>
+          <param id="imageDistance" unit="mm">1000</param>
+          <param id="designOrder">1</param>
+        </design>
+        <geometry>
+          <opticalSurface id="main" model="plane" normalOrientation="positive-gradient">
+            <frame>
+              <origin unit="mm">
+                <x>0</x>
+                <y>0</y>
+                <z>0</z>
+              </origin>
+              <xAxis>
+                <x>1</x>
+                <y>0</y>
+                <z>0</z>
+              </xAxis>
+              <yAxis>
+                <x>0</x>
+                <y>1</y>
+                <z>0</z>
+              </yAxis>
+              <zAxis>
+                <x>0</x>
+                <y>0</y>
+                <z>1</z>
+              </zAxis>
+            </frame>
+            <referencePoint unit="mm">
+              <x>0</x>
+              <y>0</y>
+              <z>0</z>
+            </referencePoint>
+            <tangentU>
+              <x>1</x>
+              <y>0</y>
+              <z>0</z>
+            </tangentU>
+            <aperture model="rectangle" coordinates="reference-tangent">
+              <param id="width" unit="mm">50</param>
+              <param id="length" unit="mm">100</param>
+            </aperture>
+            <structure model="vls-ruling">
+              <param id="grooveDensity" unit="1/mm">1200</param>
+              <param id="vlsCoefficient1" unit="1/mm2">0.01</param>
+              <param id="vlsCoefficient2" unit="1/mm3">1e-05</param>
+              <param id="vlsCoefficient3" unit="1/mm4">0</param>
+            </structure>
+          </opticalSurface>
+          <faces>
+            <face id="main" surfaceRef="main" orientation="forward" />
+          </faces>
+        </geometry>
+        <interaction>
+          <boundary model="grating-diffraction" normalDirection="sideA-to-sideB" mode="reflection" faceRef="main">
+            <sideA materialRef="vacuum" />
+            <sideB materialRef="substrate" />
+            <param id="diffractionOrder">1</param>
+          </boundary>
+        </interaction>
+        <materials>
+          <material id="vacuum" model="vacuum" />
+          <material id="substrate" model="constant-index">
+            <param id="refractiveIndexReal">0.999</param>
+            <param id="refractiveIndexImag">0</param>
+          </material>
+        </materials>
+        <propagation>
+          <sequential model="face-sequence" otherFaces="check" onMiss="terminate" onDeviation="terminate">
+            <step faceRef="main" incidentSide="A" outcome="reflection" />
+          </sequential>
+        </propagation>
+      </opticalModel>
+    </object>
+  </beamline>
+</lab>

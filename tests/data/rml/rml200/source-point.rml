@@ -1,0 +1,55 @@
+<?xml version='1.0' encoding='utf-8'?>
+<lab>
+  <version>2.0.0</version>
+  <tracing>
+    <param id="numberRays">1000</param>
+    <param id="sourceRef">synthetic-point</param>
+  </tracing>
+  <beamline>
+    <object uuid="synthetic-point" name="synthetic-point" type="Synthetic Source">
+      <placement>
+        <param id="worldPosition" unit="mm">
+          <x>0.0</x>
+          <y>0.0</y>
+          <z>0.0</z>
+        </param>
+        <param id="worldXdirection">
+          <x>1.0</x>
+          <y>0.0</y>
+          <z>0.0</z>
+        </param>
+        <param id="worldYdirection">
+          <x>0.0</x>
+          <y>1.0</y>
+          <z>0.0</z>
+        </param>
+        <param id="worldZdirection">
+          <x>0.0</x>
+          <y>0.0</y>
+          <z>1.0</z>
+        </param>
+      </placement>
+      <sourceModel>
+        <distribution model="factorized-phase-space">
+          <position model="point" />
+          <direction model="uniform-angles">
+            <param id="horizontalHalfWidth" unit="rad">0.0005</param>
+            <param id="verticalHalfWidth" unit="rad">0.0002</param>
+          </direction>
+          <spectrum model="monochromatic">
+            <param id="photonEnergy" unit="eV">200.0</param>
+          </spectrum>
+        </distribution>
+        <normalization model="relative-weights" />
+        <polarization model="stokes">
+          <param id="q">0.0</param>
+          <param id="u">0.0</param>
+          <param id="v">0.0</param>
+        </polarization>
+        <temporal model="delta-time">
+          <param id="time" unit="s">0.0</param>
+        </temporal>
+      </sourceModel>
+    </object>
+  </beamline>
+</lab>

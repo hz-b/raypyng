@@ -1,0 +1,204 @@
+<?xml version='1.0' encoding='utf-8'?>
+<lab>
+  <version>2.0.0</version>
+  <component reference="preceding-beam">
+    <object uuid="optical-solid-lens" name="optical-solid-lens" type="Optical Element">
+      <placement>
+        </placement>
+      <opticalModel>
+        <design model="spherical-thick-lens" surfaceRef="entrance" exitSurfaceRef="exit">
+          <param id="effectiveFocalLength" unit="mm">50.847457627118644</param>
+          <param id="centerThickness" unit="mm">5</param>
+          <param id="frontCurvature" unit="1/mm">0.02</param>
+          <param id="clearApertureDiameter" unit="mm">10</param>
+        </design>
+        <geometry>
+          <opticalSurface id="entrance" model="sphere" normalOrientation="negative-gradient">
+            <frame>
+              <origin unit="mm">
+                <x>0</x>
+                <y>0</y>
+                <z>50</z>
+              </origin>
+              <xAxis>
+                <x>1</x>
+                <y>0</y>
+                <z>0</z>
+              </xAxis>
+              <yAxis>
+                <x>0</x>
+                <y>1</y>
+                <z>0</z>
+              </yAxis>
+              <zAxis>
+                <x>0</x>
+                <y>0</y>
+                <z>1</z>
+              </zAxis>
+            </frame>
+            <param id="radius" unit="mm">50</param>
+            <referencePoint unit="mm">
+              <x>0</x>
+              <y>0</y>
+              <z>-50</z>
+            </referencePoint>
+            <tangentU>
+              <x>1</x>
+              <y>0</y>
+              <z>0</z>
+            </tangentU>
+            <aperture model="ellipse" coordinates="reference-tangent">
+              <param id="width" unit="mm">10</param>
+              <param id="length" unit="mm">10</param>
+            </aperture>
+          </opticalSurface>
+          <opticalSurface id="exit" model="sphere" normalOrientation="positive-gradient">
+            <frame>
+              <origin unit="mm">
+                <x>0</x>
+                <y>0</y>
+                <z>-45</z>
+              </origin>
+              <xAxis>
+                <x>1</x>
+                <y>0</y>
+                <z>0</z>
+              </xAxis>
+              <yAxis>
+                <x>0</x>
+                <y>1</y>
+                <z>0</z>
+              </yAxis>
+              <zAxis>
+                <x>0</x>
+                <y>0</y>
+                <z>1</z>
+              </zAxis>
+            </frame>
+            <param id="radius" unit="mm">50</param>
+            <referencePoint unit="mm">
+              <x>0</x>
+              <y>0</y>
+              <z>50</z>
+            </referencePoint>
+            <tangentU>
+              <x>1</x>
+              <y>0</y>
+              <z>0</z>
+            </tangentU>
+            <aperture model="ellipse" coordinates="reference-tangent">
+              <param id="width" unit="mm">10</param>
+              <param id="length" unit="mm">10</param>
+            </aperture>
+          </opticalSurface>
+          <opticalBody id="body" model="csg-solid" materialRef="glass" ambientMaterialRef="vacuum">
+            <frame>
+              <origin unit="mm">
+                <x>0</x>
+                <y>0</y>
+                <z>0</z>
+              </origin>
+              <xAxis>
+                <x>1</x>
+                <y>0</y>
+                <z>0</z>
+              </xAxis>
+              <yAxis>
+                <x>0</x>
+                <y>1</y>
+                <z>0</z>
+              </yAxis>
+              <zAxis>
+                <x>0</x>
+                <y>0</y>
+                <z>1</z>
+              </zAxis>
+            </frame>
+            <param id="validationTolerance" unit="mm">1e-7</param>
+            <csg>
+              <intersection>
+                <primitive id="front-ball" model="solid-from-surface" surfaceRef="entrance" />
+                <primitive id="rear-ball" model="solid-from-surface" surfaceRef="exit" />
+                <primitive id="blank" model="solid-cylinder">
+                  <frame>
+                    <origin unit="mm">
+                      <x>0</x>
+                      <y>0</y>
+                      <z>2.5</z>
+                    </origin>
+                    <xAxis>
+                      <x>1</x>
+                      <y>0</y>
+                      <z>0</z>
+                    </xAxis>
+                    <yAxis>
+                      <x>0</x>
+                      <y>1</y>
+                      <z>0</z>
+                    </yAxis>
+                    <zAxis>
+                      <x>0</x>
+                      <y>0</y>
+                      <z>1</z>
+                    </zAxis>
+                  </frame>
+                  <param id="radius" unit="mm">5</param>
+                  <param id="height" unit="mm">7</param>
+                </primitive>
+              </intersection>
+            </csg>
+            <interiorPoint unit="mm">
+              <x>0</x>
+              <y>0</y>
+              <z>2.5</z>
+            </interiorPoint>
+            <inactiveBoundaries>
+              <boundary primitiveRef="blank" boundary="cap-negative" />
+              <boundary primitiveRef="blank" boundary="cap-positive" />
+            </inactiveBoundaries>
+          </opticalBody>
+          <faces>
+            <face id="entrance" primitiveRef="front-ball" boundary="surface" orientation="forward" surfaceRef="entrance" bodyRef="body" />
+            <face id="exit" primitiveRef="rear-ball" boundary="surface" orientation="forward" surfaceRef="exit" bodyRef="body" />
+            <face id="rim" primitiveRef="blank" boundary="mantle" orientation="forward" bodyRef="body">
+              <referencePoint unit="mm">
+                <x>5</x>
+                <y>0</y>
+                <z>2.5</z>
+              </referencePoint>
+            </face>
+          </faces>
+        </geometry>
+        <interaction>
+          <boundary model="ideal-refraction" normalDirection="sideA-to-sideB" faceRef="entrance">
+            <sideA materialRef="glass" />
+            <sideB materialRef="vacuum" />
+            <outsidePatch model="ideal-absorption" />
+          </boundary>
+          <boundary model="ideal-refraction" normalDirection="sideA-to-sideB" faceRef="exit">
+            <sideA materialRef="glass" />
+            <sideB materialRef="vacuum" />
+            <outsidePatch model="ideal-absorption" />
+          </boundary>
+          <boundary faceRef="rim" model="ideal-absorption" normalDirection="sideA-to-sideB">
+            <sideA materialRef="glass" />
+            <sideB materialRef="vacuum" />
+          </boundary>
+        </interaction>
+        <materials>
+          <material id="vacuum" model="vacuum" />
+          <material id="glass" model="constant-index">
+            <param id="refractiveIndexReal">1.5</param>
+            <param id="refractiveIndexImag">0</param>
+          </material>
+        </materials>
+        <propagation>
+          <sequential model="face-sequence" otherFaces="check" onMiss="terminate" onDeviation="terminate">
+            <step faceRef="entrance" incidentSide="B" outcome="transmission" />
+            <step faceRef="exit" incidentSide="A" outcome="transmission" />
+          </sequential>
+        </propagation>
+      </opticalModel>
+    </object>
+  </component>
+</lab>
