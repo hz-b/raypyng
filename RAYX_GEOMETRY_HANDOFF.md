@@ -1,0 +1,3 @@
+CDR replay uses an old Henke build pinned by run.sh. New isolated Henke + OpenMP build 0.4.5.post6+native2.henke in local/rayx-native/henke. Use local/rayx-native/run-cdr-native.sh --check, then --run only at a clean scan boundary after stopping the other launcher. A different extension hash archives partial scans. The default .venv uses Palik. Native startup checks callable resolve_rml, first verified in +native1. No automatic Ray-UI fallback.
+
+Native RAYX + OpenMP installed in .venv. Fixed SI2 auto mirror dimensions and SI5 stale Ray-UI reference. All 26 non-QMAP pose checks pass. SI5 vertical flux OY width at 300 eV remains open. See tests/manual_tests/parity/RAYX_HANDOFF.md.

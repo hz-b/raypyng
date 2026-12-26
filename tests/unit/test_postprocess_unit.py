@@ -259,7 +259,7 @@ def test_rayx_bandwidth_uses_intensity_from_raw_export(tmp_path):
         {
             "Dipole_EN": energies,
             "Dipole_W": weights,
-            "Dipole_OX": 0.0,
+            "Dipole_OX": np.where(weights == 1, 0.0, 10.0),
             "Dipole_OY": 0.0,
             "Dipole_DX": 0.0,
             "Dipole_DY": 0.0,
@@ -276,8 +276,14 @@ def test_rayx_bandwidth_uses_intensity_from_raw_export(tmp_path):
         "0_",
         str(_RML),
         suffix="RawRaysOutgoing",
+        efficiency=pd.DataFrame({"Energy[eV]": [1000.0], "Efficiency": [0.25]}),
     )
     result = pd.read_csv(tmp_path / "0_Dipole_analyzed_rays_RawRaysOutgoing.dat")
+    assert result.loc[0, "RawRayCount"] == len(raw)
+    assert result.loc[0, "EquivalentRaysSurvived"] == pytest.approx(weights.sum() * 0.25)
+    assert result.loc[0, "HorizontalCenter"] == pytest.approx(
+        np.average(raw.Dipole_OX, weights=weights)
+    )
     assert result.loc[0, "Bandwidth"] == pytest.approx(0.471, rel=0.15)
     assert result.loc[0, "NumberRaysSurvived"] == pytest.approx(weights.sum())
 
@@ -448,3 +454,17 @@ def test_white_band_source_reports_absolute_ev_spread(tmp_path, pp):
     ))
     assert pp.extract_bw_from_source(rml) == pytest.approx(0.1)
     assert pp.extract_bw_from_source(_RML) == pytest.approx(1.0)
+
+
+def test_weighted_rayx_flat_peak_with_weak_tails(pp):
+    energies = np.random.default_rng(8152).uniform(-5, 5, 42000)
+    weights = np.where(np.abs(energies) <= 1, 1.0, 1e-8)
+    width = pp._extract_rayx_fwhm(energies, weights)
+    assert width == pytest.approx(2, rel=0.02)
+    assert pp._extract_rayx_fwhm(30000 + energies, weights * 1e-250) == pytest.approx(width)
+
+
+def test_weighted_rayx_outer_crossings(pp):
+    energies = np.linspace(-5, 5, 50000)
+    weights = np.exp(-0.5 * ((np.abs(energies) - 2) / 0.3) ** 2)
+    assert pp._extract_rayx_fwhm(energies, weights) == pytest.approx(4.706, rel=0.02)

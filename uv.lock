@@ -404,7 +404,7 @@ wheels = [
 
 [[package]]
 name = "graxpy"
-version = "0.6.3"
+version = "0.6.4rc4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "matplotlib", marker = "python_full_version < '3.14'" },
@@ -417,9 +417,9 @@ dependencies = [
     { name = "tqdm", marker = "python_full_version < '3.14'" },
     { name = "xrt", marker = "python_full_version < '3.14'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/07/3b/853128b3c26e032beb287ab6b8197f89920732b29557e290cb36cf423e77/graxpy-0.6.3.tar.gz", hash = "sha256:c373ed34cfdeba0a5291f753a1ca3388c6ad2361ce8dc04da673f28992fe6062", size = 3017838, upload-time = "2026-11-24T13:14:32.988Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/1b/79/45035653e4c07db292b28437df23bd7012f932b92e68bebf119d33c4b1fa/graxpy-0.6.4rc4.tar.gz", hash = "sha256:5eb1d8b9bcae3fff8fb13fb30a1caa72e67f19f3c7176e655d8f094aac4f6322", size = 3155565, upload-time = "2026-12-26T16:24:17.124Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/5c/f5/c4e02fc30bec85d84ccb423dedbf95036dfe3ab20c09bdfaa9ec1a93d283/graxpy-0.6.3-py3-none-any.whl", hash = "sha256:bf59b698f6ce8be347bdba8caae31986bf9a38eda4f72060d6c6f5572d21b996", size = 3164265, upload-time = "2026-11-24T13:14:31.363Z" },
+    { url = "https://files.pythonhosted.org/packages/68/42/c1c30f2509968f708fa8a5866f443dc9797d33873d6cb5a46a991ce89f96/graxpy-0.6.4rc4-py3-none-any.whl", hash = "sha256:bc76a8c485b13fa1699e0a47c1b7c4a4ce0e97836d98b91d643a2cdf93622828", size = 3312856, upload-time = "2026-12-26T16:24:13.902Z" },
 ]
 
 [[package]]
@@ -1300,7 +1300,7 @@ wheels = [
 
 [[package]]
 name = "raypyng"
-version = "2.0.0a8"
+version = "2.0.0rc1"
 source = { virtual = "." }
 dependencies = [
     { name = "joblib" },
@@ -1329,14 +1329,17 @@ docs = [
     { name = "sphinx-rtd-theme" },
 ]
 rayx = [
+    { name = "filelock" },
     { name = "graxpy", marker = "python_full_version < '3.14'" },
+    { name = "platformdirs" },
     { name = "rayx" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "black", marker = "extra == 'dev'", specifier = ">=24.3.0" },
-    { name = "graxpy", marker = "python_full_version < '3.14' and extra == 'rayx'", specifier = ">=0.6.3" },
+    { name = "filelock", marker = "extra == 'rayx'", specifier = ">=3.13" },
+    { name = "graxpy", marker = "python_full_version < '3.14' and extra == 'rayx'", specifier = ">=0.6.4rc2" },
     { name = "joblib", specifier = ">=1.1.0" },
     { name = "matplotlib", specifier = ">=3.5.1" },
     { name = "myst-parser", marker = "extra == 'docs'", specifier = ">=2.0" },
@@ -1344,6 +1347,7 @@ requires-dist = [
     { name = "numpy", specifier = ">=1.22.0" },
     { name = "openpyxl", specifier = ">=3.1.0" },
     { name = "pandas", specifier = ">=2.0.3" },
+    { name = "platformdirs", marker = "extra == 'rayx'", specifier = ">=4" },
     { name = "pre-commit", marker = "extra == 'dev'", specifier = ">=3.0" },
     { name = "psutil", specifier = ">=5.9.1" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },

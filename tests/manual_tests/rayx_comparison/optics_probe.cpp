@@ -76,10 +76,14 @@ int main(int argc, char** argv) {
     std::cout << "molecule-first-row," << first.m_energy << "," << first.m_n << "," << first.m_k << "\n";
 
     std::array<bool, 133> relevant{};
-    for (int atomicNumber : {14, 24, 77, 94}) {
+    for (int atomicNumber : {14, 24, 77, 78, 94}) {
         relevant[atomicNumber - 1] = true;
     }
     auto tables = loadMaterialTables(relevant);
+    for (double energy : {20., 650., 2200.}) {
+        auto pt = getRefractiveIndex(energy, 78, tables.indices.data(), tables.materials.data());
+        std::cout << "platinum," << energy << "," << pt.real() << "," << pt.imag() << "\n";
+    }
     for (double energy : {200., 1500., 2200.}) {
         auto molecule = getRefractiveIndex(energy, 94, tables.indices.data(), tables.materials.data());
         auto si = getRefractiveIndex(energy, 14, tables.indices.data(), tables.materials.data());

@@ -213,11 +213,11 @@
    <param id="geometricalShape" comment="rectangle" enabled="T">0</param>
    <param id="totalWidth" unit="mm" enabled="T">80</param>
    <param id="totalLength" unit="mm" enabled="T">100</param>
-   <param id="grazingIncAngle" unit="°" auto="T" enabled="T">26.06539994134515</param>
+   <param id="grazingIncAngle" unit="°" auto="T" enabled="T">57.27845106296152</param>
    <param id="distancePreceding" unit="mm" enabled="T">10000</param>
    <param id="azimuthalAngle" unit="°" enabled="T">0</param>
-   <param id="alpha" unit="rad">0.454927</param>
-   <param id="beta" unit="rad">0.454927</param>
+   <param id="alpha" unit="rad">0.999698</param>
+   <param id="beta" unit="rad">0.999698</param>
    <param id="crystalType" comment="Si" enabled="T">1</param>
    <param id="crystalMaterial" enabled="F">Si</param>
    <param id="latticeStructure" comment="Zincblende" enabled="F">1</param>
@@ -225,27 +225,27 @@
    <param id="latticeConstantSecond" unit="nm" enabled="F">0.5431</param>
    <param id="offsetAngleType" comment="Entrance Angle" enabled="T">0</param>
    <param id="offsetAngle" unit="°" enabled="T">0</param>
-   <param id="firstMillerIndex" enabled="T">1</param>
+   <param id="firstMillerIndex" enabled="T">3</param>
    <param id="secondMillerIndex" enabled="T">1</param>
    <param id="thirdMillerIndex" enabled="T">1</param>
    <param id="structureFactorReF0" enabled="F">115.4667215577191</param>
    <param id="structureFactorImF0" enabled="F">7.70865192767733</param>
-   <param id="structureFactorReFH" enabled="F">47.7317387607449</param>
-   <param id="structureFactorImFH" enabled="F">-40.02306906615279</param>
-   <param id="structureFactorReFHC" enabled="F">40.02308784393553</param>
-   <param id="structureFactorImFHC" enabled="F">47.73172301556538</param>
+   <param id="structureFactorReFH" enabled="F">30.5573402893057</param>
+   <param id="structureFactorImFH" enabled="F">38.26601393732717</param>
+   <param id="structureFactorReFHC" enabled="F">38.26599390176168</param>
+   <param id="structureFactorImFHC" enabled="F">-30.55736537920902</param>
    <param id="unitCellVolume" unit="nm^3" enabled="F">0.160191477991</param>
    <param id="dSpacingGradientSwitch" comment="No" enabled="T">0</param>
    <param id="dSpacingGradient" unit="%/mm" enabled="F">0</param>
-   <param id="dSpacing2" unit="nm" auto="T" enabled="F">0.6271178623937715</param>
+   <param id="dSpacing2" unit="nm" auto="T" enabled="F">0.3275016224803668</param>
    <param id="asymmetryParameterB">1</param>
-   <param id="uncorrectedTotalDeviation" unit="°">127.876</param>
-   <param id="dispersionCorrectionIncidentAngle" unit="sec">12.1334</param>
-   <param id="dispersionCorrectionExitAngle" unit="sec">12.1334</param>
-   <param id="braggAngle" unit="°">26.0654</param>
-   <param id="2ndCrystalDistance" unit="mm">1.26676</param>
-   <param id="2ndCrystalParallelTranslation" unit="mm">1.13792</param>
-   <param id="2ndCrystalDistance" unit="mm">0.556611</param>
+   <param id="uncorrectedTotalDeviation" unit="°">65.449</param>
+   <param id="dispersionCorrectionIncidentAngle" unit="sec">10.6577</param>
+   <param id="dispersionCorrectionExitAngle" unit="sec">10.6577</param>
+   <param id="braggAngle" unit="°">57.2785</param>
+   <param id="2ndCrystalDistance" unit="mm">1.09945</param>
+   <param id="2ndCrystalParallelTranslation" unit="mm">0.594313</param>
+   <param id="2ndCrystalDistance" unit="mm">0.924972</param>
    <param id="alignmentError" comment="No" enabled="T">1</param>
    <param id="translationXerror" unit="mm" enabled="F">0</param>
    <param id="translationYerror" unit="mm" enabled="F">0</param>
@@ -254,24 +254,24 @@
    <param id="rotationYerror" unit="mrad" enabled="F">0</param>
    <param id="rotationZerror" unit="mrad" enabled="F">0</param>
    <param id="worldPosition" unit="mm">
-    <x>0.0000000000000000</x>
-    <y>38.3971491924261414</y>
-    <z>21999.9262826749836677</z>
+    <x>0</x>
+    <y>38.397149192426141</y>
+    <z>21999.926282674984</z>
    </param>
    <param id="worldXdirection" unit="mm">
-    <x>1.0000000000000000</x>
-    <y>0.0000000000000000</y>
-    <z>0.0000000000000000</z>
+    <x>1</x>
+    <y>0</y>
+    <z>0</z>
    </param>
    <param id="worldYdirection" unit="mm">
-    <x>0.0000000000000000</x>
-    <y>0.8965993042761947</y>
-    <z>-0.4428427345812998</z>
+    <x>0</x>
+    <y>0.53732240843803203</y>
+    <z>-0.84337692011955867</z>
    </param>
    <param id="worldZdirection" unit="mm">
-    <x>0.0000000000000000</x>
-    <y>0.4428427345812998</y>
-    <z>0.8965993042761947</z>
+    <x>0</x>
+    <y>0.84337692011955867</y>
+    <z>0.53732240843803203</z>
    </param>
    <param id="slopeError" comment="No" enabled="T">1</param>
    <param id="profileKind" comment="no Profile" enabled="F">2</param>
@@ -288,11 +288,11 @@
    <param id="geometricalShape" comment="rectangle" enabled="T">0</param>
    <param id="totalWidth" unit="mm" enabled="T">80</param>
    <param id="totalLength" unit="mm" enabled="T">100</param>
-   <param id="grazingIncAngle" unit="°" auto="T" enabled="T">26.06539994134515</param>
+   <param id="grazingIncAngle" unit="°" auto="T" enabled="T">57.27845106296152</param>
    <param id="distancePreceding" unit="mm" enabled="T">100</param>
    <param id="azimuthalAngle" unit="°" enabled="T">180</param>
-   <param id="alpha" unit="rad">0.454927</param>
-   <param id="beta" unit="rad">0.454927</param>
+   <param id="alpha" unit="rad">0.999698</param>
+   <param id="beta" unit="rad">0.999698</param>
    <param id="crystalType" comment="Si" enabled="T">1</param>
    <param id="crystalMaterial" enabled="F">Si</param>
    <param id="latticeStructure" comment="Zincblende" enabled="F">1</param>
@@ -300,27 +300,27 @@
    <param id="latticeConstantSecond" unit="nm" enabled="F">0.5431</param>
    <param id="offsetAngleType" comment="Entrance Angle" enabled="T">0</param>
    <param id="offsetAngle" unit="°" enabled="T">0</param>
-   <param id="firstMillerIndex" enabled="T">1</param>
+   <param id="firstMillerIndex" enabled="T">3</param>
    <param id="secondMillerIndex" enabled="T">1</param>
    <param id="thirdMillerIndex" enabled="T">1</param>
    <param id="structureFactorReF0" enabled="F">115.4667215577191</param>
    <param id="structureFactorImF0" enabled="F">7.70865192767733</param>
-   <param id="structureFactorReFH" enabled="F">47.7317387607449</param>
-   <param id="structureFactorImFH" enabled="F">-40.02306906615279</param>
-   <param id="structureFactorReFHC" enabled="F">40.02308784393553</param>
-   <param id="structureFactorImFHC" enabled="F">47.73172301556538</param>
+   <param id="structureFactorReFH" enabled="F">30.5573402893057</param>
+   <param id="structureFactorImFH" enabled="F">38.26601393732717</param>
+   <param id="structureFactorReFHC" enabled="F">38.26599390176168</param>
+   <param id="structureFactorImFHC" enabled="F">-30.55736537920902</param>
    <param id="unitCellVolume" unit="nm^3" enabled="F">0.160191477991</param>
    <param id="dSpacingGradientSwitch" comment="No" enabled="T">0</param>
    <param id="dSpacingGradient" unit="%/mm" enabled="F">0</param>
-   <param id="dSpacing2" unit="nm" auto="T" enabled="F">0.6271178623937715</param>
+   <param id="dSpacing2" unit="nm" auto="T" enabled="F">0.3275016224803668</param>
    <param id="asymmetryParameterB">1</param>
-   <param id="uncorrectedTotalDeviation" unit="°">127.876</param>
-   <param id="dispersionCorrectionIncidentAngle" unit="sec">12.1334</param>
-   <param id="dispersionCorrectionExitAngle" unit="sec">12.1334</param>
-   <param id="braggAngle" unit="°">26.0654</param>
-   <param id="2ndCrystalDistance" unit="mm">1.26676</param>
-   <param id="2ndCrystalParallelTranslation" unit="mm">1.13792</param>
-   <param id="2ndCrystalDistance" unit="mm">0.556611</param>
+   <param id="uncorrectedTotalDeviation" unit="°">65.449</param>
+   <param id="dispersionCorrectionIncidentAngle" unit="sec">10.6577</param>
+   <param id="dispersionCorrectionExitAngle" unit="sec">10.6577</param>
+   <param id="braggAngle" unit="°">57.2785</param>
+   <param id="2ndCrystalDistance" unit="mm">1.09945</param>
+   <param id="2ndCrystalParallelTranslation" unit="mm">0.594313</param>
+   <param id="2ndCrystalDistance" unit="mm">0.924972</param>
    <param id="alignmentError" comment="No" enabled="T">1</param>
    <param id="translationXerror" unit="mm" enabled="F">0</param>
    <param id="translationYerror" unit="mm" enabled="F">0</param>
@@ -329,24 +329,24 @@
    <param id="rotationYerror" unit="mrad" enabled="F">0</param>
    <param id="rotationZerror" unit="mrad" enabled="F">0</param>
    <param id="worldPosition" unit="mm">
-    <x>0.0000000000000000</x>
-    <y>117.5736909120635545</y>
-    <z>22061.0088107932460844</z>
+    <x>0</x>
+    <y>129.19179920639914</y>
+    <z>21958.017673430102</z>
    </param>
    <param id="worldXdirection" unit="mm">
-    <x>-1.0000000000000000</x>
-    <y>0.0000000000000000</y>
-    <z>0.0000000000000000</z>
+    <x>-1</x>
+    <y>0</y>
+    <z>0</z>
    </param>
    <param id="worldYdirection" unit="mm">
-    <x>0.0000000000000000</x>
-    <y>-0.8965993042761947</y>
-    <z>0.4428427345812999</z>
+    <x>0</x>
+    <y>-0.53732240843803192</y>
+    <z>0.84337692011955856</z>
    </param>
    <param id="worldZdirection" unit="mm">
-    <x>0.0000000000000000</x>
-    <y>0.4428427345812999</y>
-    <z>0.8965993042761947</z>
+    <x>0</x>
+    <y>0.84337692011955856</y>
+    <z>0.53732240843803192</z>
    </param>
    <param id="slopeError" comment="No" enabled="T">1</param>
    <param id="profileKind" comment="no Profile" enabled="F">2</param>
@@ -421,24 +421,24 @@
    <param id="rotationYerror" unit="mrad" enabled="F">0</param>
    <param id="rotationZerror" unit="mrad" enabled="F">0</param>
    <param id="worldPosition" unit="mm">
-    <x>0.0000000000000000</x>
-    <y>138.6921229678980012</y>
-    <z>27560.9682662644845550</z>
+    <x>0</x>
+    <y>150.31023126223386</y>
+    <z>27457.977128901341</z>
    </param>
    <param id="worldXdirection" unit="mm">
-    <x>0.0000000000000000</x>
-    <y>0.9999926282674982</y>
-    <z>-0.0038397149192426</z>
+    <x>0</x>
+    <y>0.99999262826749802</y>
+    <z>-0.0038397149192426761</z>
    </param>
    <param id="worldYdirection" unit="mm">
-    <x>-0.9999981570651764</x>
-    <y>-0.0000073717189161</y>
-    <z>-0.0019198468450983</z>
+    <x>-0.99999815706517636</x>
+    <y>-7.3717189161247769e-06</y>
+    <z>-0.0019198468450982798</z>
    </param>
    <param id="worldZdirection" unit="mm">
-    <x>-0.0019198609978000</x>
-    <y>0.0038397078428983</y>
-    <z>0.9999907853462602</z>
+    <x>-0.0019198609977999965</x>
+    <y>0.0038397078428983387</y>
+    <z>0.99999078534625996</z>
    </param>
    <param id="slopeError" comment="Yes" enabled="T">0</param>
    <param id="profileKind" comment="no Profile" enabled="T">2</param>
@@ -514,23 +514,23 @@
    <param id="rotationZerror" unit="mrad" enabled="F">0</param>
    <param id="worldPosition" unit="mm">
     <x>-4.3388778587441541</x>
-    <y>143.0309688415952394</y>
-    <z>28690.9516062104376033</z>
+    <y>154.64907713593115</y>
+    <z>28587.960468847294</z>
    </param>
    <param id="worldXdirection" unit="mm">
-    <x>0.9999926282674982</x>
-    <y>0.0000147434106611</y>
-    <z>0.0038396866138913</z>
+    <x>0.99999262826749824</x>
+    <y>1.4743410661054554e-05</y>
+    <z>0.0038396866138913459</z>
    </param>
    <param id="worldYdirection" unit="mm">
-    <x>0.0000073717189161</x>
-    <y>0.9999834136816864</y>
-    <z>-0.0057595405353992</z>
+    <x>7.3717189161246584e-06</x>
+    <y>0.9999834136816862</y>
+    <z>-0.0057595405353992324</z>
    </param>
    <param id="worldZdirection" unit="mm">
-    <x>-0.0038397078428983</x>
-    <y>0.0057595263826975</y>
-    <z>0.9999760419627702</z>
+    <x>-0.0038397078428982767</x>
+    <y>0.0057595263826975161</y>
+    <z>0.99997604196277012</z>
    </param>
    <param id="slopeError" comment="Yes" enabled="T">0</param>
    <param id="profileKind" comment="no Profile" enabled="T">2</param>
@@ -546,24 +546,24 @@
   <object name="DetectorAtFocus" type="ImagePlane" uuid="55d22ddd-b16e-4239-8d0b-c108c651a614">
    <param id="distanceImagePlane" unit="mm" enabled="T">10000</param>
    <param id="worldPosition" unit="mm">
-    <x>-42.7357439976576217</x>
-    <y>219.8244180679961914</y>
-    <z>38690.5830217590410030</z>
+    <x>-42.735743997657622</x>
+    <y>231.44252636233261</y>
+    <z>38587.591884395901</z>
    </param>
    <param id="worldXdirection" unit="mm">
-    <x>0.9999926282674982</x>
-    <y>0.0000147434106611</y>
-    <z>0.0038396866138913</z>
+    <x>0.99999262826749824</x>
+    <y>1.4743410661054554e-05</y>
+    <z>0.0038396866138913459</z>
    </param>
    <param id="worldYdirection" unit="mm">
-    <x>0.0000147434106611</x>
-    <y>0.9999705132873623</y>
-    <z>-0.0076793449226401</z>
+    <x>1.4743410661054315e-05</x>
+    <y>0.99997051328736219</y>
+    <z>-0.0076793449226401468</z>
    </param>
    <param id="worldZdirection" unit="mm">
-    <x>-0.0038396866138913</x>
-    <y>0.0076793449226401</y>
-    <z>0.9999631415548605</z>
+    <x>-0.0038396866138913468</x>
+    <y>0.0076793449226401468</y>
+    <z>0.99996314155486044</z>
    </param>
   </object>
  </beamline>

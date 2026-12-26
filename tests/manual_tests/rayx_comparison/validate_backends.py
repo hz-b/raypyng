@@ -20,7 +20,7 @@ def main():
     parser.add_argument('--repeat', type=int, default=10)
     parser.add_argument('--energies', type=float, nargs='+', default=[200, 1500, 2200])
     parser.add_argument('--workers', type=int, default=1)
-    parser.add_argument('--prepare', choices=['ray-ui', 'direct'], default='ray-ui')
+    parser.add_argument('--prepare', choices=['native', 'direct'], default='native')
     parser.add_argument('--discard-raw', action='store_true')
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)

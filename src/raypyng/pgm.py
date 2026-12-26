@@ -123,7 +123,9 @@ def calculate_pgm_geometry(
     )
 
 
-def _geometry_from_angles(angles, incoming_origin, incoming_direction, grating_position):
+def _geometry_from_angles(
+    angles, incoming_origin, incoming_direction, grating_position, *, psi_deg=0.0
+):
     origin = _vector(incoming_origin, "incoming_origin")
     direction = _vector(incoming_direction, "incoming_direction")
     norm = np.linalg.norm(direction)
@@ -138,8 +140,17 @@ def _geometry_from_angles(angles, incoming_origin, incoming_direction, grating_p
     if height <= 1e-12:
         raise ValueError("The grating must have a nonzero offset from the incoming beam")
     up = transverse / height
+    # The outgoing SX700 beam can be inclined to the incoming beam.
+    # A mirror rotation deflects the beam twice as far. The grating
+    # tangent follows the full offset to preserve both diffraction angles.
+    if psi_deg:
+        angles = PGMAngles(
+            angles.alpha_deg, angles.beta_deg, angles.mirror_grazing_deg + psi_deg / 2
+        )
     theta = math.radians(angles.mirror_grazing_deg)
-    beta = math.radians(angles.grazing_beta_deg)
+    beta = math.radians(angles.grazing_beta_deg + psi_deg)
+    if not math.isfinite(theta) or theta <= 0:
+        raise ValueError("SX700 offset requires a positive premirror grazing angle")
     if 2 * theta >= math.pi / 2:
         raise ValueError("This forward SX700 mount requires mirror deflection below 90 degrees")
     distance = longitudinal - height / math.tan(2 * theta)
@@ -281,7 +292,9 @@ def update_pgm(rml, premirror, grating, *, energy_eV=None, cff=None, order=None,
         raise ValueError("The premirror X axis must be transverse to the incoming beam")
     up /= norm
     target = origin + longitudinal * direction + height * up
-    geometry = _geometry_from_angles(angles, origin, direction, target)
+    offset = grating._find_parameter("premirrorMountPsi0")
+    psi = float(offset.cdata) if offset is not None and offset.enabled != "F" else 0.0
+    geometry = _geometry_from_angles(angles, origin, direction, target, psi_deg=psi)
     # Resolve every output parameter before assigning any values so malformed
     # frames cannot leave the input RML partially transformed.
     updates = []

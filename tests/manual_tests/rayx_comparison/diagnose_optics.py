@@ -30,9 +30,13 @@ def main():
         variants = [('current', material / 'NffTable.cpp')]
         if 'out->m_Lines.push_back(e)' not in nff:
             variants = [('original', material / 'NffTable.cpp'), ('nff-row-fix', fixed)]
+        else:
+            variants.append(('henke', material / 'NffTable.cpp'))
         for variant, implementation in variants:
             executable = build / variant
             command = ['clang++', '-std=c++23', '-DGLM_FORCE_XYZW_ONLY']
+            if variant == 'henke':
+                command.append('-DRAYX_PREFER_HENKE')
             for include in [root / 'Extern/rapidxml-1.13', root / 'Extern/glm/glm', src, material]:
                 command.extend(['-I', str(include)])
             command.extend([str(Path(__file__).with_name('optics_probe.cpp')), str(implementation)])

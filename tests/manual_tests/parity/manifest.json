@@ -338,8 +338,8 @@
   {
     "fixture": "beamlines/si6-ai-xpress/rml/AI-XPRESS_Si311_2nd_hutch.rml",
     "source": "/Users/vadilonga/projects/BESSYIII/b3-beamlines/beamlines/si6-ai-xpress/rml/AI-XPRESS_Si311_2nd_hutch.rml",
-    "revision": "2235bc7997a56d6f3762332cbded83b87b4b0e2b",
-    "sha256": "9c530eafaa5947fe985de6744351fa71c3d415271caea7abab74c6d30500f8ff"
+    "revision": "9f06e720de2c560a2cafc01861b90d54c63a5875",
+    "sha256": "949904e13758aac17f0d087933824d10b956e104842f85cbad8ab846ffbf2f77"
   },
   {
     "fixture": "beamlines/si6-ai-xpress/simulations/characterization/parameter.py",

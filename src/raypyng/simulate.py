@@ -23,6 +23,7 @@ import pandas as pd
 import psutil
 from tqdm import tqdm
 
+from ._rayx_workers import RayXConcurrency, RayXPool, cpu_budget, needs_fresh_workers, peak_rss
 from .helper_functions import RingBuffer
 from .postprocessing import _POINT_SUMMARY_SUFFIX, PostProcess, _PointAnalysis, _read_rayui_export
 from .recipes import SimulationRecipe
@@ -38,6 +39,13 @@ _ETA_NRAYS_CALIBRATION_POINTS = (
 _ETA_SAFETY_FACTOR = 4.0
 _ETA_MIN_SECONDS = 5.0
 _STREAMED_RAY_DATASETS = {"RawRaysIncoming", "RawRaysOutgoing", "RawRaysBeam"}
+
+
+def _allowed_cpus():
+    try:
+        return max(1, len(psutil.Process().cpu_affinity()))
+    except (AttributeError, NotImplementedError, psutil.Error):
+        return os.cpu_count() or 1
 
 
 class _ReadOnlyList(list):
@@ -408,12 +416,13 @@ class Simulate:
         ray_path=None,
         engine="ray-ui",
         rayx_seed=None,
-        rayx_prepare="ray-ui",
+        rayx_prepare="native",
         graxpy_efficiency=None,
         graxpy_fourier_orders=None,
         graxpy_x_resolution_nm=None,
         graxpy_z_resolution_nm=None,
         grating_efficiency_overrides=None,
+        graxpy_cache=True,
         **kwargs,
     ) -> None:
         """Initialize the class with a rml file
@@ -428,11 +437,13 @@ class Simulate:
                                       If None, the program will look for RAY-UI in
                                       the standard installation paths.
             rayx_seed (int, optional): Base seed for reproducible RayX points and repeats.
-            rayx_prepare (str, optional): "ray-ui" resolves each point using RAY-UI.
+            rayx_prepare (str, optional): "native" (default) resolves geometry in RAYX.
                 "direct" imports the generated RML directly and requires resolved geometry.
             engine (str, optional): simulation engine to use. ``"ray-ui"`` (default)
                 or ``"rayx"`` (requires ``pip install rayx``). Rayx automatically
                 resolves SX700 PGM geometry from the RML mount markers.
+            graxpy_cache (bool): Reuse GraxPy results across scans. Set False to
+                recompute each efficiency without reading or writing cached results.
             graxpy_efficiency (bool | None, optional): Rayx grating efficiency.
                 None detects gratings automatically, True requires a grating, and
                 False opts out. Ray-UI computes efficiency internally.
@@ -471,8 +482,8 @@ class Simulate:
             or not 0 <= rayx_seed < 2**32
         ):
             raise ValueError("rayx_seed must be an unsigned 32-bit integer or None")
-        if rayx_prepare not in ("ray-ui", "direct"):
-            raise ValueError("rayx_prepare must be 'ray-ui' or 'direct'")
+        if rayx_prepare not in ("direct", "native"):
+            raise ValueError("rayx_prepare must be 'direct' or 'native'")
         self.rayx_seed = rayx_seed
         self.rayx_prepare = rayx_prepare
         self._engine = engine  # Simulation engine ("ray-ui" or "rayx")
@@ -531,6 +542,9 @@ class Simulate:
             "RawRaysIncoming",  # possible exports when RAY-UI analysis is not active
             "RawRaysOutgoing",
         ]
+        if not isinstance(graxpy_cache, bool):
+            raise TypeError("graxpy_cache must be a bool")
+        self.graxpy_cache = graxpy_cache
         self.graxpy_efficiency = graxpy_efficiency
         self.graxpy_fourier_orders = graxpy_fourier_orders
         self.graxpy_x_resolution_nm = graxpy_x_resolution_nm
@@ -938,6 +952,10 @@ class Simulate:
                                                 Defaults to True.
 
         """
+        if self._engine == "rayx" and self.rayx_prepare == "native":
+            from .rayx_runner import _require_rayx
+
+            _require_rayx(native=True)
         self.overwrite_rml = overwrite_rml
         self._setup_simulation_environment(recipe)
         self._initialize_simulation_directory()
@@ -954,7 +972,11 @@ class Simulate:
         for round_number in range(self.repeat):
             sim_number = 0
             for params in self.sp.simulation_parameters_generator():
-                _ = self._generate_rml_file(sim_number, round_number, params)
+                path = self._generate_rml_file(sim_number, round_number, params)
+                if self._engine == "rayx" and self.rayx_prepare == "native":
+                    from .rayx_runner import _resolve_rayx_rml
+
+                    _resolve_rayx_rml(path)
                 if round_number == 0:
                     self._update_simulation_recap_files(params, sim_number)
                 sim_number += 1
@@ -992,13 +1014,15 @@ class Simulate:
             self.sp._write_value_to_param(param, value)
         write_rml = self.overwrite_rml or not os.path.exists(rml_path)
         point_rml = self.rml
-        if self._engine == "rayx":
+        if self._engine == "rayx" and (
+            self.rayx_prepare == "direct" or self.grating_efficiency_overrides
+        ):
             from .pgm import update_pgms
 
             point_rml = (
                 RMLFile(template=StringIO(self.rml.xml())) if write_rml else RMLFile(rml_path)
             )
-            geometries = update_pgms(point_rml)
+            geometries = [] if self.rayx_prepare == "native" else update_pgms(point_rml)
             write_rml = write_rml or bool(geometries)
         if self.grating_efficiency_overrides:
             if self._engine != "rayx":
@@ -1304,6 +1328,39 @@ class Simulate:
         self.logger = logging.getLogger(__name__)
         self.logger.info(f"Simulation started, using {self._workers} workers")
 
+    def _rayx_worker_bytes(self):
+        """Estimate peak native trace, DataFrame and analysis memory per point."""
+        mib = 1024**2
+        baseline = 384 * mib
+        objects = list(self._rml.beamline.objects())
+        sources = [obj.numberRays for obj in objects if hasattr(obj, "numberRays")]
+        if not sources:
+            return 1024**3
+        try:
+            counts = {param.get_full_path(): int(float(param.cdata)) for param in sources}
+            # Inspect the scan axes directly, including dependent ray counts.
+            for axis in self.sp.params if self.sp is not None else ():
+                for param, values in axis.items():
+                    if isinstance(param, ParamElement) and param.get_full_path() in counts:
+                        counts[param.get_full_path()] = max(int(float(v)) for v in values)
+            if min(counts.values()) <= 0:
+                return 1024**3
+        except (ValueError, TypeError, OverflowError):
+            return 1024**3
+        # Budget 384 bytes per sequential event for native and pandas copies,
+        # plus per-ray scratch space for filtering and outgoing records.
+        events = len(objects)
+        if getattr(self, "_selective_recording", False) and self._exports_list:
+            # One source event and one per requested optical element. Allow a
+            # second trace for coincident crystal monitors while retaining exports.
+            requested = {name for name, _ in self._exports_list}
+            events = min(events, len(sources) + len(requested))
+            if not getattr(self, "_passive_monitors", False) and any(
+                obj["name"] in requested and obj["type"] == "ImagePlaneBundle" for obj in objects
+            ):
+                events += 2
+        return baseline + sum(counts.values()) * (384 * events + 512)
+
     def _resolve_multiprocessing_workers(self, multiprocessing):
         if isinstance(multiprocessing, str):
             mode = multiprocessing.lower()
@@ -1320,12 +1377,17 @@ class Simulate:
             # os.cpu_count() includes CPUs this process may not be allowed to use.
             # Starting that many Ray-UI instances at once can starve their command
             # readers during startup and trigger spurious command IO timeouts.
-            try:
-                cpu_count = len(psutil.Process().cpu_affinity())
-            except (AttributeError, NotImplementedError, psutil.Error):
-                cpu_count = os.cpu_count() or 1
-            cpu_count = max(1, cpu_count)
-            available_ram_gb = max(1, int(psutil.virtual_memory().available / (1024**3)))
+            cpu_count = _allowed_cpus()
+            available = psutil.virtual_memory().available
+            if getattr(self, "_engine", None) == "rayx":
+                budget = available if mode == "max" else available * 4 // 5
+                limit = min(cpu_count, budget // self._rayx_worker_bytes())
+                if self.sp is not None:
+                    limit = min(limit, self.sp._calc_number_sim() * self.repeat)
+                if sys.platform == "win32":
+                    limit = min(limit, 61)  # ProcessPoolExecutor platform limit
+                return max(1, limit)
+            available_ram_gb = max(1, int(available / (1024**3)))
 
             if mode in {"auto", "optimized"}:
                 startup_budget = max(1, cpu_count - max(1, cpu_count // 4))
@@ -1376,6 +1438,7 @@ class Simulate:
         force_exit=False,
         remove_rawrays=False,
         remove_round_folders=False,
+        rayx_threads=None,
     ):
         """
         Execute simulations with optional recipe, multiprocessing, and file management options.
@@ -1400,10 +1463,42 @@ class Simulate:
                 builds. Disk-based exports are removed after analysis when this is True.
             remove_round_folders (bool, optional): Remove round directories after the run.
                 Raypyng keeps running totals in a single repeat metadata file.
+            rayx_threads (int, optional): OpenMP threads per RayX worker. Defaults to
+                available CPUs divided by the maximum concurrent worker count.
         """
+        if rayx_threads is not None and self._engine != "rayx":
+            raise ValueError("rayx_threads requires engine='rayx'")
         self._worker_mode = multiprocessing.lower() if isinstance(multiprocessing, str) else None
+        if self._engine == "rayx":
+            from .rayx_runner import _require_rayx
+
+            rayx = _require_rayx(native=self.rayx_prepare == "native")
+            self._selective_recording = getattr(rayx, "selective_recording", False)
+            self._passive_monitors = getattr(rayx, "passive_monitors", False)
         multiprocessing = self._resolve_multiprocessing_workers(multiprocessing)
-        self._validate_windows_multiprocessing_runtime(multiprocessing)
+        self._rayx_control = None
+        adaptive = self._engine == "rayx" and self._worker_mode == "optimized"
+        ceiling = multiprocessing
+        if adaptive:
+            ceiling = min(_allowed_cpus(), 61 if sys.platform == "win32" else sys.maxsize)
+            if self.sp is not None:
+                ceiling = min(ceiling, self.sp._calc_number_sim() * self.repeat)
+        self._rayx_threads = None
+        self._fresh_rayx_workers = False
+        if self._engine == "rayx":
+            parallel = any(
+                d["type"] == "CpuParallel" for d in rayx.list_devices(rayx.DeviceType.Cpu)
+            )
+            ceiling, threads = cpu_budget(
+                _allowed_cpus(), ceiling, rayx_threads, self._worker_mode is not None
+            )
+            if parallel:
+                self._rayx_threads = threads
+                self._fresh_rayx_workers = needs_fresh_workers(rayx, threads)
+                multiprocessing = min(multiprocessing, ceiling)
+            elif rayx_threads is not None and threads > 1:
+                raise ValueError("rayx_threads > 1 requires an OpenMP build of RayX")
+        self._validate_windows_multiprocessing_runtime(ceiling)
         run_start = time.monotonic()
 
         if self.graxpy_efficiency and self._engine == "ray-ui":
@@ -1422,15 +1517,7 @@ class Simulate:
         if self._engine == "ray-ui":
             runner = RayUIRunner(ray_path=self.ray_path, hide=self._hide)
             runner.kill()
-        elif self._engine == "rayx":
-            try:
-                import rayx  # noqa: F401
-            except ImportError:
-                raise ImportError(
-                    "rayx is not installed or not available on this platform. "
-                    "Install it with: pip install raypyng[rayx]"
-                ) from None
-        else:
+        elif self._engine != "rayx":
             raise ValueError(f"Unknown engine '{self._engine}'. Choose 'ray-ui' or 'rayx'.")
 
         self._batch_number = 0
@@ -1438,6 +1525,14 @@ class Simulate:
         self.batch_size = int(self._workers) * 5
         self._prepare_simulation_environment(overwrite_rml, force=force)
         self._init_logging()
+        if self._engine == "rayx":
+            self.logger.info(
+                "RayX CPU: up to %d workers, %s threads per worker",
+                ceiling,
+                self._rayx_threads or "1 (serial)",
+            )
+        if adaptive:
+            self._rayx_control = RayXConcurrency(multiprocessing, ceiling, self.logger)
         if getattr(self, "_initial_eta_seed", None):
             self.logger.info(
                 "Rough ETA seed from numberRays (%s): first round %s, total %s",
@@ -1478,9 +1573,8 @@ class Simulate:
             )
             self._completed_repeat_count = self._repeat_state["rounds"]
             self.logger.info("Done with the cleanup")
-            if self.analyze is False and self.raypyng_analysis is True:
-                self.logger.info("Create Pandas Recap Files")
-                self._create_results_dataframe()
+            self.logger.info("Create Pandas Recap Files")
+            self._create_results_dataframe()
             self._write_analysis_metadata_file()
         elif self.analyze:
             self.logger.info("Create RAY-UI recap files")
@@ -1714,6 +1808,8 @@ class Simulate:
             "SourcePhotonFlux": "photons/s",
             "SourceBandwidth": "eV",
             "NumberRaysSurvived": "count",
+            "RawRayCount": "count",
+            "EquivalentRaysSurvived": "count",
             "PercentageRaysSurvived": "%",
             "PhotonEnergy": "eV",
             "Bandwidth": "eV",
@@ -1837,7 +1933,7 @@ class Simulate:
             )
 
         definition = {
-            "schema": 2,
+            "schema": 3,
             "beamline": beamline_definition(self.rml._root),
             "independent": independent,
             "dependent": dependent,
@@ -1868,7 +1964,10 @@ class Simulate:
                 for name, table in sorted(self.grating_efficiency_overrides.items())
             }
         if self._engine == "rayx":
-            definition["automatic_pgm_geometry"] = 1
+            definition["automatic_pgm_geometry"] = 2
+            definition["material_priority"] = (
+                __import__("rayx").get_info().get("material_priority", "palik")
+            )
         if self._engine == "rayx" and self.graxpy_efficiency is not False:
             from .graxpy_efficiency import CONVERGENCE_POLICY, graxpy_version
 
@@ -2090,7 +2189,14 @@ class Simulate:
             self._unfinished_attempts = set()
         registry = tempfile.TemporaryDirectory(prefix="raypyng-workers-")
         try:
-            mp_context = self._select_process_pool_context()
+            threads = getattr(self, "_rayx_threads", None)
+            fresh = getattr(self, "_fresh_rayx_workers", False)
+            pool = RayXPool if fresh else ProcessPoolExecutor
+            options = (
+                {"threads": threads}
+                if fresh
+                else {"mp_context": self._select_process_pool_context()}
+            )
             rounds = (
                 self._round_points(
                     rnd,
@@ -2103,30 +2209,35 @@ class Simulate:
                 for rnd in range(self.repeat)
             )
             fixed_batches = self._worker_mode == "auto"
-            if fixed_batches:
+            if self._engine == "rayx" or fixed_batches:
+                # Independent RayX points can fill the queue across short repeats.
                 # The historical scheduler counts positions across repeat boundaries,
                 # including points already complete when resuming a sweep.
                 rounds = (itertools.chain.from_iterable(rounds),)
+            control = getattr(self, "_rayx_control", None)
             for points in rounds:
-                while batch := list(itertools.islice(points, self.batch_size)):
+                while batch := list(
+                    itertools.islice(points, control.target if control else self.batch_size)
+                ):
                     if fixed_batches:
                         batch = [point for point in batch if point is not None]
                         if not batch:
                             continue
                     if executor is None:
-                        executor = ProcessPoolExecutor(
-                            max_workers=num_workers,
-                            mp_context=mp_context,
+                        executor = pool(
+                            max_workers=control.ceiling if control else num_workers,
+                            **options,
                             initializer=_initialize_rayui_worker,
                             initargs=(
                                 num_workers,
                                 registry.name,
                                 (
                                     (self.undulator_table, self.efficiency)
-                                    if self.raypyng_analysis
+                                    if self.raypyng_analysis and self._engine == "ray-ui"
                                     else None
                                 ),
                                 self._worker_mode,
+                                threads if not fresh else None,
                             ),
                         )
                     self._wait_for_simulation_batch(
@@ -2255,7 +2366,8 @@ class Simulate:
                     ).generate_state(1)[0]
                 )
             )
-            simulation_params = (simulation_params[0] + (seed, self.rayx_prepare), exp_list)
+            options = (seed, self.rayx_prepare, self.graxpy_cache)
+            simulation_params = (simulation_params[0] + options, exp_list)
         if self.grating_efficiency_overrides:
             point = RMLFile(rml_file_path)
             energy = float(point.sources()[0].photonEnergy.cdata)
@@ -2298,6 +2410,9 @@ class Simulate:
             pbar (tqdm): Progress bar object for tracking simulation progress.
         """
         func = run_rml_func_rayx if self._engine == "rayx" else run_rml_func
+        control = getattr(self, "_rayx_control", None)
+        if control:
+            func = _measured_rayx_point
         futures = {
             executor.submit(func, sim_params): sim_params for sim_params in simulation_params_batch
         }
@@ -2317,16 +2432,14 @@ class Simulate:
         max_idle_secs = self._simulation_timeout  # 300 s seed; replaced once first sim reports in
         timed_out_futures = []
 
-        # Round folders touched by this batch, used for on-disk progress checks.
-        batch_rounds = set()
-        for sim in simulation_params_batch:
-            try:
-                _, exp_list = sim
-                batch_rounds.add(int(re.findall(r"(?<=round_)\d+", exp_list[0][-2])[0]))
-            except (IndexError, ValueError, TypeError):
-                continue
-
         def progress_snapshot():
+            # Rolling RayX submissions can move into new rounds after startup.
+            batch_rounds = set()
+            for _, exp_list in futures.values():
+                try:
+                    batch_rounds.add(int(re.findall(r"(?<=round_)\d+", exp_list[0][-2])[0]))
+                except (IndexError, ValueError, TypeError):
+                    continue
             files = {round_n: self._round_progress_fingerprint(round_n) for round_n in batch_rounds}
             streamed = {}
             if progress_directory is not None:
@@ -2339,10 +2452,16 @@ class Simulate:
 
         more_points = iter(more_points)
         while pending:
-            done, pending = wait(pending, timeout=5.0, return_when=FIRST_COMPLETED)
+            done, pending = wait(
+                pending, timeout=1.0 if control else 5.0, return_when=FIRST_COMPLETED
+            )
+            peak = 0
             for future in done:
                 try:
-                    sim_duration, rml_filename = future.result()
+                    result = future.result()
+                    sim_duration, rml_filename = result[:2]
+                    if control:
+                        peak = max(peak, result[2])
                     if getattr(self, "_unfinished_attempts", None):
                         _, exports = futures[future]
                         if exports:
@@ -2374,7 +2493,11 @@ class Simulate:
 
             for future in done:
                 del futures[future]
-            for point in itertools.islice(more_points, len(done)):
+            slots = len(done)
+            if control:
+                self._workers = control.update(len(done), peak, len(pending))
+                slots = max(0, self._workers - len(pending))
+            for point in itertools.islice(more_points, slots):
                 replacement = executor.submit(func, point)
                 futures[replacement] = point
                 pending.add(replacement)
@@ -2419,7 +2542,7 @@ class Simulate:
                 remaining = []
                 for future in done:
                     try:
-                        sim_duration, rml_filename = future.result()
+                        sim_duration, rml_filename = future.result()[:2]
                         simulations_durations.append(sim_duration)
                         self._simulations_duration_total += sim_duration
                         remaining_simulations -= 1
@@ -2616,6 +2739,11 @@ class Simulate:
                 oe.alignment_error_enabled = value
 
 
+def _measured_rayx_point(parameters):
+    duration, filename = run_rml_func_rayx(parameters)
+    return duration, filename, peak_rss()
+
+
 def run_rml_func_rayx(parameters):
     """Executes a simulation using the RAYX engine for a given RML file."""
     st = time.time()
@@ -2634,11 +2762,16 @@ def run_rml_func_rayx(parameters):
         graxpy_z_resolution_nm,
         *rayx_options,
     ), exports = parameters
-    from .rayx_runner import RayXAPI, _rayui_update_rml
+    from .rayx_runner import RayXAPI, _resolve_rayx_rml
 
-    seed, preparation, *overrides = rayx_options or (None, "ray-ui")
-    if preparation == "ray-ui":
-        _rayui_update_rml(rml_filename, ray_path=_ray_path, hide=_hide)
+    seed, preparation, *overrides = rayx_options or (None, "native")
+    cache = True
+    if overrides and isinstance(overrides[0], bool):
+        cache = overrides.pop(0)
+    if preparation == "native":
+        scan_key = _resolve_rayx_rml(rml_filename)
+    elif preparation != "direct":
+        raise ValueError(f"Unknown RAYX preparation mode {preparation!r}")
     corrections = {}
     if graxpy_efficiency is not False:
         from .graxpy_efficiency import export_efficiencies
@@ -2646,6 +2779,7 @@ def run_rml_func_rayx(parameters):
         corrections = export_efficiencies(
             rml_filename,
             required=graxpy_efficiency is True,
+            graxpy_cache=cache,
             user_efficiency=efficiency,
             **({"overrides": overrides[0]} if overrides else {}),
             fourier_orders=graxpy_fourier_orders,
@@ -2656,10 +2790,19 @@ def run_rml_func_rayx(parameters):
         from .graxpy_efficiency import grating_corrections
 
         corrections = grating_corrections(rml_filename, overrides[0], efficiency)
-    api = RayXAPI(seed=seed, prepared=preparation == "ray-ui")
+    api = RayXAPI(
+        seed=seed,
+        prepared=False,
+        threads=getattr(_rayui_worker, "rayx_threads", None),
+    )
     try:
+        if preparation == "native" and scan_key is not None:
+            api.scan_key = scan_key
         api.load(rml_filename)
-        api.trace()
+        if exports:
+            api.trace(record_objects=[item[0] for item in exports])
+        else:
+            api.trace()
         point = (
             _point_analysis(rml_filename, undulator_table, efficiency, engine="rayx")
             if raypyng_analysis and exports
@@ -2746,12 +2889,15 @@ class _RayUIWorker:
 _rayui_worker = None
 
 
-def _initialize_rayui_worker(workers, registry=None, analysis_tables=None, mode=None):
+def _initialize_rayui_worker(
+    workers, registry=None, analysis_tables=None, mode=None, rayx_threads=None
+):
     from . import runner
 
     global _rayui_worker
     runner._process_registry = registry
     _rayui_worker = _RayUIWorker(workers, registry, analysis_tables, mode)
+    _rayui_worker.rayx_threads = rayx_threads
     Finalize(None, _rayui_worker.close, exitpriority=10)
 
 

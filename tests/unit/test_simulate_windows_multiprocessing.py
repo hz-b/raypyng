@@ -539,3 +539,57 @@ def test_native_looper_status_uses_subcommand():
     assert RayUIAPI._parse_status_line("looper", "looper run success") == "success"
     assert RayUIAPI._parse_status_line("looper", "looper run failed: missing worker") == "failed"
     assert RayUIAPI._parse_status_line("looper", "looper run: Running scans 1-3 / 3") is None
+
+
+def test_rayx_optimized_refills_across_repeats(sim, monkeypatch):
+    sim._engine = "rayx"
+    sim._worker_mode = "optimized"
+    sim.batch_size = 2
+    sim.repeat = 3
+    sim.logger = SimpleNamespace(info=lambda *args: None)
+    batches = []
+    monkeypatch.setattr(simulate_module, "ProcessPoolExecutor", lambda **kwargs: object())
+    monkeypatch.setattr(sim, "_missing_simulations_for_round", lambda rnd: [0])
+    monkeypatch.setattr(sim, "_round_points", lambda rnd, *args: iter([rnd]))
+    monkeypatch.setattr(sim, "_final_check_on_simulations_and_shutdown", lambda bar: (False, bar))
+    monkeypatch.setattr(sim, "_shutdown_executor", lambda *args: None)
+
+    def record(durations, batch, executor, pbar, more_points, progress_directory):
+        batches.append((batch, list(more_points)))
+
+    monkeypatch.setattr(sim, "_wait_for_simulation_batch", record)
+    sim._execute_simulations(2, False, 3, None)
+    assert batches == [([0, 1], [2])]
+
+
+def test_rayx_adaptive_window_drains_and_refills(sim, monkeypatch):
+    sizes = []
+    submitted = []
+    limits = iter([3, 1, 1, 2, 2, 2, 2])
+
+    def submit(func, point):
+        assert func is simulate_module._measured_rayx_point
+        submitted.append(point)
+        future = Future()
+        future.set_result((1.0, point[0][0], 1024))
+        return future
+
+    def complete_one(pending, **kwargs):
+        sizes.append(len(pending))
+        done = {next(iter(pending))}
+        return done, pending - done
+
+    sim._engine = "rayx"
+    sim._rayx_control = SimpleNamespace(update=lambda *args: next(limits))
+    sim._simulations_duration_total = 0
+    sim._workers = 2
+    sim._batch_number = 0
+    sim.logger = SimpleNamespace(info=lambda *args: None)
+    monkeypatch.setattr(simulate_module, "wait", complete_one)
+    monkeypatch.setattr(sim, "_update_progress_bar", lambda *args: None)
+    points = [((str(i),), []) for i in range(7)]
+    sim._wait_for_simulation_batch(
+        [], points[:2], SimpleNamespace(submit=submit), None, iter(points[2:])
+    )
+    assert sizes == [2, 3, 2, 1, 2, 2, 1]
+    assert submitted == points

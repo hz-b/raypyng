@@ -148,6 +148,30 @@ With the Ray-UI engine, choose the worker mode for your workload:
   requested. RayPyNG removes raw exports after analysis if
   ``remove_rawrays=True``.
 
+With RAYX, ``multiprocessing="optimized"`` starts with an estimate based on
+80% of available RAM. It then samples system CPU use, available memory and
+swap activity, and reads peak resident memory from workers as points finish.
+With spare CPU and RAM, the scheduler can add a worker every three seconds
+after observing a worker's peak memory. It requires progress before growing
+beyond two workers. Low available RAM or sustained swap writes reduce the
+limit without cancelling running points. After a reduction it checks again
+after five seconds. A slow probe under high CPU load can temporarily reduce
+the limit for 15 seconds. The original CPU and thread ceiling remains in
+effect throughout the scan. See ``simulation.log`` for the worker limit,
+CPU usage, available memory, swap rate and reason for each change.
+
+``"auto"`` keeps fixed batches sized using 80% of available RAM. ``"max"``
+uses a rolling queue with a fixed worker count based on all available RAM.
+Each worker traces one point at a time. Both rolling modes can run points
+from different repeats concurrently. A single point with one repeat uses
+one worker.
+
+RayPyNG estimates memory per worker from the largest configured ray counts,
+beamline length and whether preparation launches Ray-UI. This estimate cannot
+guarantee peak usage, especially for manually edited RML files. Pass a positive
+integer to set the worker count explicitly. The default remains one worker.
+The ``"rayui"`` mode is exclusive to Ray-UI.
+
 The native Looper uses a common beamline and applies each row's parameter
 values to it. A resumed run submits only the missing points. If those points
 have individually edited RML files that you want to keep, use

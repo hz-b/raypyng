@@ -209,7 +209,7 @@ def test_rayx_point_propagates_requested_correction_failure(tmp_path, monkeypatc
     def fail(*args, **kwargs):
         raise RuntimeError("graxpy failed for grating PG2")
 
-    monkeypatch.setattr(rayx_runner, "_rayui_update_rml", lambda *args, **kwargs: None)
+    monkeypatch.setattr(rayx_runner, "_resolve_rayx_rml", lambda *args, **kwargs: None)
     monkeypatch.setattr(graxpy_efficiency, "export_efficiencies", fail)
     point = (
         str(tmp_path / "point.rml"),
@@ -321,8 +321,9 @@ def test_convergence_accepts_small_absolute_error_and_bounds_failure():
 @pytest.mark.parametrize(
     "mode, expected", [(None, [False]), (True, [True]), (False, [])]
 )
+@pytest.mark.parametrize("cache", [True, False])
 def test_rayx_point_passes_graxpy_mode_after_preparation(
-    tmp_path, monkeypatch, mode, expected
+    tmp_path, monkeypatch, mode, expected, cache
 ):
     from raypyng import graxpy_efficiency, rayx_runner
     from raypyng.simulate import run_rml_func_rayx
@@ -330,7 +331,7 @@ def test_rayx_point_passes_graxpy_mode_after_preparation(
     events = []
     calls = []
     monkeypatch.setattr(
-        rayx_runner, "_rayui_update_rml", lambda *a, **k: events.append("prepare")
+        rayx_runner, "_resolve_rayx_rml", lambda *a, **k: events.append("prepare")
     )
     monkeypatch.setattr(
         rayx_runner,
@@ -342,6 +343,8 @@ def test_rayx_point_passes_graxpy_mode_after_preparation(
 
     def compute(*a, required, **k):
         assert events == ["prepare"]
+        assert k["graxpy_cache"] is cache
+        assert k.get("overrides") == (None if cache else {"PG": 0.7})
         calls.append(required)
         return {}
 
@@ -360,6 +363,8 @@ def test_rayx_point_passes_graxpy_mode_after_preparation(
         None,
         None,
     )
+    if not cache and mode is not False:
+        point += (None, "native", False, {"PG": 0.7})
     run_rml_func_rayx((point, []))
     assert calls == expected
     assert events == ["prepare", "load"]
@@ -383,19 +388,22 @@ def test_vertical_facet_uses_sawtooth_reset(tmp_path):
         read_grating_params(path)
 
 
-def test_standard_vls_uses_reference_density_without_modifying_rml(tmp_path):
+def test_standard_vls_reads_aperture_and_coefficients_without_modifying_rml(tmp_path):
     path = _write_grating_rml(tmp_path)
     original = path.read_text().replace(
         '<param id="lineDensity"',
         '<param id="lineSpacing" enabled="T">1</param>'
         '<param id="vlsDefinition" enabled="T">0</param>'
+        '<param id="totalLength" enabled="T">160</param>'
         '<param id="vlsParameter1" enabled="T">0.0001</param>'
         '<param id="lineDensity"',
     )
     path.write_text(original)
     params = read_grating_params(path)[0]
     assert params["period_lpermm"] == 1200
-    assert params["density_model"] == "vls_reference_density"
+    assert params["density_model"] == "vls_uniform_aperture"
+    assert params["vls_length_mm"] == 160
+    assert params["vls_coefficients"] == (0.0001, 0, 0, 0, 0, 0)
     assert path.read_text() == original
 
 
@@ -433,3 +441,41 @@ def test_override_rejects_an_energy_outside_its_table(tmp_path):
     (tmp_path / "round_0").mkdir()
     with pytest.raises(ValueError, match="PG.*does not cover 740 eV"):
         sim._prepare_point({source.photonEnergy: 740}, 0, 0)
+
+
+def test_prepared_ideal_grating_skips_efficiency_but_material_grating_requires_profile(tmp_path):
+    path = _write_grating_rml(tmp_path)
+    prepared = path.read_text().replace(
+        '<param id="lineProfile" enabled="T"',
+        '<param id="reflectivityType" enabled="T">0</param>'
+        '<param id="fullEfficiency" enabled="T">0</param>'
+        '<param id="lineProfile" enabled="F"',
+    )
+    path.write_text(prepared)
+    assert read_grating_params(path) == []
+    path.write_text(
+        prepared.replace('id="reflectivityType" enabled="T">0', 'id="reflectivityType" enabled="T">1')
+    )
+    with pytest.raises(ValueError, match="lineProfile"):
+        read_grating_params(path)
+
+
+def test_shared_henke_samples_preserve_absorption_edge(tmp_path):
+    rml = _write_grating_rml(tmp_path)
+    rml.write_text(rml.read_text().replace(
+        '<param id="thicknessCoating1"',
+        '<param id="densityCoating1" enabled="T">19.3</param>'
+        '<param id="atomicWeightCoating1">196.97</param>'
+        '<param id="thicknessCoating1"',
+    ))
+    (tmp_path / "au.nff").write_text(
+        "energy f1 f2\n700 40 4\n749.9 23 3\n750.1 24 11\n800 21 9\n"
+    )
+    ordinary = read_grating_params(rml)[0]
+    assert "layer_material_table" not in ordinary
+    shared = read_grating_params(rml, henke_dir=tmp_path)[0]
+    energy, delta, beta = shared["layer_material_table"]
+    assert energy == (749.9, 750.1)
+    assert delta[0] == pytest.approx(415.252 * 19.3 * 23 / (196.97 * 749.9**2))
+    assert beta[1] == pytest.approx(415.252 * 19.3 * 11 / (196.97 * 750.1**2))
+    assert "substrate_material_table" not in shared

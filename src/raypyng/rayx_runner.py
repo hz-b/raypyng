@@ -2,22 +2,34 @@ import os
 import secrets
 import shutil
 import tempfile
+import threading
 import xml.etree.ElementTree as ET
+from copy import deepcopy
 
 import numpy as np
 import pandas as pd
 
 
-def _require_rayx():
+def _require_rayx(*, native=False):
+    """Check the imported extension, since local builds share a base version."""
     try:
         import rayx
-
-        return rayx
-    except ImportError:
+    except ImportError as exc:
         raise ImportError(
-            "rayx is not installed or not available on this platform. "
-            "Install it with: pip install rayx[rayx]"
-        ) from None
+            "Cannot import RAYX. Install the matching rayx extension in this environment."
+        ) from exc
+
+    if native and not callable(getattr(rayx, "resolve_rml", None)):
+        info = rayx.get_info() if callable(getattr(rayx, "get_info", None)) else {}
+        version = info.get("version", getattr(rayx, "__version__", "unknown"))
+        location = info.get("cpp_module", getattr(rayx, "__file__", "unknown"))
+        priority = info.get("material_priority", "unknown")
+        raise RuntimeError(
+            f"Native geometry requires callable rayx.resolve_rml(). Loaded RAYX {version} "
+            f"({priority} priority) from {location}. Check PYTHONPATH and select a native "
+            "build with the intended material priority. RayPyNG will not start Ray-UI."
+        )
+    return rayx
 
 
 # RAY-UI uses 100 mA as the implicit ring current for dipole flux calculations
@@ -25,58 +37,42 @@ def _require_rayx():
 _RAYUI_DEFAULT_CURRENT_A = 0.1
 
 
-def _rayui_update_rml(rml_path, ray_path=None, hide=False):
-    """Pre-update an RML file by running a 1-ray RAY-UI trace and saving.
+_worker_geometry = threading.local()
 
-    RAY-UI resolves element positions, grating/mirror angles, and photon flux
-    when it opens an RML.  Running a minimal trace and saving writes all those
-    computed values back to disk so that rayx can use the fully-configured RML.
-    The source's numberRays is temporarily forced to 1 to keep the trace fast,
-    then restored to its original value after the save.
-    """
-    from .crystal import resolve_straight_crystal_pair
-    from .rml import RMLFile
-    from .runner import RayUIAPI, RayUIRunner
 
-    # Temporarily force numberRays=1 so the pre-update trace is near-instant
-    rml = RMLFile(rml_path)
-    reference = rml
-    prepared = False
-    original_nrays = None
-    for oe in rml.beamline.objects():
-        if hasattr(oe, "numberRays"):
-            try:
-                original_nrays = int(float(oe.numberRays.cdata))
-                oe.numberRays.cdata = "1"
-            except (AttributeError, ValueError):
-                pass
-            break
-    rml.write(rml_path)
+def _energy_scan_key(path, rayx):
+    """Cache one energy-only template per worker, never its results or RNG."""
+    if not getattr(rayx, "passive_monitors", False) or not hasattr(
+        getattr(rayx, "Beamline", None), "set_photon_energy"
+    ):
+        return None
+    root = ET.parse(path).getroot()
+    source = root.find("./beamline/object")
+    if source is None or source.get("type") not in {"Simple Undulator", "Dipole"}:
+        return None
+    energy = source.find("param[@id='photonEnergy']")
+    if energy is None or root.find(".//group") is not None:
+        return None
+    if any(p.get("id", "").endswith("File") and p.text for p in root.iter("param")):
+        return None
+    energy.text = ""
+    return os.getpid(), rayx.core, path.parent.resolve(), ET.tostring(root)
 
-    runner = None
-    try:
-        runner = RayUIRunner(ray_path=ray_path, hide=hide)
-        runner.run()
-        api = RayUIAPI(runner)
-        api.load(rml_path)
-        api.trace(analyze=False)
-        prepared = api.save(rml_path) is not False
-    finally:
-        try:
-            if runner is not None:
-                runner.kill()
-        finally:
-            # Restore the requested ray count even when preparation fails. A
-            # retry must never silently become a one-ray simulation.
-            if original_nrays is not None or prepared:
-                rml = RMLFile(rml_path)
-                for oe in rml.beamline.objects():
-                    if original_nrays is not None and hasattr(oe, "numberRays"):
-                        oe.numberRays.cdata = str(original_nrays)
-                        break
-                if prepared:
-                    resolve_straight_crystal_pair(rml, reference)
-                rml.write(rml_path)
+
+def _resolve_rayx_rml(rml_path):
+    """Replace a generated simulation point only after successful native resolution."""
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+
+    rayx = _require_rayx(native=True)
+    path = Path(rml_path)
+    key = _energy_scan_key(path, rayx)
+    resolved = rayx.resolve_rml(str(path))
+    with TemporaryDirectory(dir=path.parent) as folder:
+        result = Path(folder) / path.name
+        result.write_text(resolved, encoding="utf-8")
+        result.replace(path)
+    return key
 
 
 def _patch_source_params(rml_path, preserve_flux=False):
@@ -144,7 +140,34 @@ def _patch_source_params(rml_path, preserve_flux=False):
         rml.write(rml_path)
 
 
-def _separate_crystal_monitors(rml_path):
+def _flatten_rayx_import_chapters(path):
+    """Expose RML 2.0 resolved parameters to the direct-child Rayx reader."""
+    from .rml import PARAMETER_CHAPTERS, SOURCE_CHAPTER
+
+    tree = ET.parse(path)
+    count = tree.find("./tracing/param[@id='numberRays']")
+    changed = False
+    for obj in tree.findall(".//beamline//object"):
+        source = obj.find(SOURCE_CHAPTER) is not None
+        for chapter_name in PARAMETER_CHAPTERS:
+            chapter = obj.find(chapter_name)
+            if chapter is None:
+                continue
+            for param in chapter.findall("param"):
+                obj.append(param)
+            obj.remove(chapter)
+            changed = True
+        local = obj.find("param[@id='numberRays']")
+        if count is not None and (source or local is not None):
+            if local is not None:
+                obj.remove(local)
+            obj.append(deepcopy(count))
+            changed = True
+    if changed:
+        tree.write(path, encoding="utf-8")
+
+
+def _separate_crystal_monitors(rml_path, *, passive=False):
     """Split coincident bundle planes into diagnostic prefixes of the trace."""
     tree = ET.parse(rml_path)
     beamline = tree.find(".//beamline")
@@ -152,6 +175,7 @@ def _separate_crystal_monitors(rml_path):
         return {}
     elements = list(beamline)
     monitors = {}
+    changed = False
     for bundle, crystal in zip(elements, elements[1:], strict=False):
         if bundle.get("type") != "ImagePlaneBundle" or crystal.get("type") != "Crystal":
             continue
@@ -165,6 +189,10 @@ def _separate_crystal_monitors(rml_path):
         # A bundle at the crystal center may be downstream of the tilted
         # crystal for part of the footprint. Its sample must not advance
         # the physical path to the monitor before testing that collision.
+        changed = True
+        if passive:
+            bundle.set("rayxPassiveMonitor", "1")
+            continue
         remaining = list(beamline)
         following = remaining[remaining.index(bundle) + 1 :]
         for el in following:
@@ -172,7 +200,7 @@ def _separate_crystal_monitors(rml_path):
         monitors[bundle.get("name")] = ET.tostring(tree.getroot(), encoding="utf-8")
         beamline.remove(bundle)
         beamline.extend(following)
-    if monitors:
+    if changed:
         tree.write(rml_path, encoding="utf-8", xml_declaration=True)
     return monitors
 
@@ -180,7 +208,8 @@ def _separate_crystal_monitors(rml_path):
 class RayXAPI:
     """Thin wrapper around rayx that mirrors the RayUIAPI load/trace/export interface."""
 
-    def __init__(self, seed=None, prepared=False):
+    def __init__(self, seed=None, prepared=False, threads=None):
+        self.threads = threads
         self.prepared = prepared
         self.seed = seed
         self._beamline = None
@@ -189,6 +218,8 @@ class RayXAPI:
         self._monitor_prefixes = {}
         self._monitor_exports = {}
         self._trace_seed = seed
+        self._normalization = None
+        self.scan_key = None
 
     def load(self, rml_path):
         rayx = _require_rayx()
@@ -198,8 +229,34 @@ class RayXAPI:
         with tempfile.NamedTemporaryFile(dir=self._rml_directory, suffix=".rml") as patched:
             shutil.copyfile(rml_path, patched.name)
             _patch_source_params(patched.name, preserve_flux=self.prepared)
-            self._monitor_prefixes = _separate_crystal_monitors(patched.name)
-            self._set_beamline(rayx.import_beamline(patched.name), rayx)
+            _flatten_rayx_import_chapters(patched.name)
+            self._monitor_prefixes = _separate_crystal_monitors(
+                patched.name, passive=getattr(rayx, "passive_monitors", False)
+            )
+            if self.scan_key is None:
+                beamline = rayx.import_beamline(patched.name)
+            else:
+                root = ET.parse(patched.name)
+                src = root.find("./beamline/object")
+                monitors = tuple(
+                    obj.get("name") for obj in root.findall(".//object[@rayxPassiveMonitor]")
+                )
+                key = self.scan_key, monitors
+                cached = getattr(_worker_geometry, "entry", None)
+                _worker_geometry.entry = None
+                if cached is not None and cached[0] == key:
+                    beamline = cached[1]
+                    beamline.set_photon_energy(float(src.findtext("param[@id='photonEnergy']")))
+                    # These fields have already been converted to engine units.
+                    for name in ("energySpread", "photonFlux"):
+                        value = src.findtext(f"param[@id='{name}']")
+                        if value:
+                            beamline.set_parameter(src.get("name"), name, float(value))
+                    beamline.update_geometry()
+                else:
+                    beamline = rayx.import_beamline(patched.name)
+                _worker_geometry.entry = (key, beamline)
+            self._set_beamline(beamline, rayx)
         self._rays_df = None
         self._monitor_exports.clear()
 
@@ -211,14 +268,36 @@ class RayXAPI:
             if element.designPlane == rayx.DesignPlane.XY
         }
 
-    def trace(self):
+    def trace(self, record_objects=None):
+        """Trace all optics, optionally storing only requested outgoing records."""
         rayx = _require_rayx()
+        self._rays_df = None
+        self._normalization = None
+        options = {}
+        if record_objects is not None and getattr(rayx, "selective_recording", False):
+            names = [s.name for s in self._beamline.sources]
+            names.extend(n for n in record_objects if n not in self._monitor_prefixes)
+            options["record_objects"] = list(dict.fromkeys(names))
+            options["record_attributes"] = [
+                "path_id",
+                "path_event_id",
+                "event_type",
+                "object_id",
+                "energy",
+                "position",
+                "direction",
+                "electric_field",
+            ]
         self._monitor_exports.clear()
         self._trace_seed = self.seed
         if self._monitor_prefixes and self._trace_seed is None:
             self._trace_seed = secrets.randbits(32)
         rays = self._beamline.trace(
-            sequential=True, seed=self._trace_seed, device_type=rayx.DeviceType.Cpu
+            sequential=True,
+            seed=self._trace_seed,
+            device_type=rayx.DeviceType.Cpu,
+            **options,
+            **({"threads": self.threads} if self.threads is not None else {}),
         )
         self._rays_df = rayx.rays_to_df(rays)
 
@@ -227,12 +306,12 @@ class RayXAPI:
             raise RuntimeError("Run the Rayx trace before exporting its monitor")
         if element_name not in self._monitor_exports:
             rayx = _require_rayx()
-            monitor = RayXAPI(seed=self._trace_seed, prepared=self.prepared)
+            monitor = RayXAPI(seed=self._trace_seed, prepared=self.prepared, threads=self.threads)
             with tempfile.NamedTemporaryFile(dir=self._rml_directory, suffix=".rml") as rml:
                 rml.write(self._monitor_prefixes[element_name])
                 rml.flush()
                 monitor._set_beamline(rayx.import_beamline(rml.name), rayx)
-            monitor.trace()
+            monitor.trace(record_objects=[element_name])
             self._monitor_exports[element_name] = monitor.outgoing(element_name)
         return self._monitor_exports[element_name].copy()
 
@@ -265,7 +344,8 @@ class RayXAPI:
         # successfully propagated events represent outgoing rays.
         valid = 1 if idx < len(self._beamline.sources) else 2
         df = self._rays_df[self._rays_df["object_id"] == idx]
-        df = df.sort_values("path_event_id").drop_duplicates("path_id", keep="last")
+        if df["path_id"].duplicated().any():
+            df = df.sort_values("path_event_id").drop_duplicates("path_id", keep="last")
         df = df[df["event_type"] == valid]
 
         # Compute per-ray |E|² intensity weight, normalised so that summing the
@@ -273,20 +353,24 @@ class RayXAPI:
         # PostProcess use the existing NumberRaysSurvived / source_n_rays formula
         # while correctly accounting for rayx's complex electric-field amplitudes
         # (mirror Fresnel losses, partial grating diffraction, etc.).
-        src = self._rays_df[(self._rays_df["object_id"] == 0) & (self._rays_df["event_type"] == 1)]
-        src = src.loc[src.groupby("path_id")["path_event_id"].idxmax()]
-        source_e2 = (
-            np.abs(src["electric_field_x"]) ** 2
-            + np.abs(src["electric_field_y"]) ** 2
-            + np.abs(src["electric_field_z"]) ** 2
-        ).sum()
-        source_n = float(len(src))
+        if self._normalization is None:
+            src = self._rays_df[
+                (self._rays_df["object_id"] == 0) & (self._rays_df["event_type"] == 1)
+            ]
+            if src["path_id"].duplicated().any():
+                src = src.loc[src.groupby("path_id")["path_event_id"].idxmax()]
+            source_e2 = (
+                np.abs(src["electric_field_x"]) ** 2
+                + np.abs(src["electric_field_y"]) ** 2
+                + np.abs(src["electric_field_z"]) ** 2
+            ).sum()
+            self._normalization = len(src) / source_e2 if source_e2 > 0 else 0.0
         ray_e2 = (
             np.abs(df["electric_field_x"]) ** 2
             + np.abs(df["electric_field_y"]) ** 2
             + np.abs(df["electric_field_z"]) ** 2
         )
-        weights = ray_e2 * (source_n / source_e2 if source_e2 > 0 else 0.0)
+        weights = ray_e2 * self._normalization
 
         # RayX compiles XY design planes into its internal XZ surface plane.
         # Undo the engine's self-inverse Y/Z permutation for both vectors.
@@ -315,6 +399,6 @@ class RayXAPI:
         out = self.outgoing(element_name, export_type)
         filename = os.path.join(export_path, f"{data_prefix}{element_name}-{export_type}.csv")
         with open(filename, "w") as f:
-            f.write("# rayx export\n")
+            f.write("sep=\t\n")
             f.write("\t".join(out.columns) + "\n")
         out.to_csv(filename, sep="\t", index=False, header=False, mode="a")

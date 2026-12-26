@@ -33,7 +33,7 @@ backend comparison.
 
 Run from the RayPyNG repository root with Python 3.12 and RayPyNG, GraxPy
 0.6.3 or later, and the intended Rayx extension available to that interpreter.
-The local Ray-UI installation defaults to `~/Applications/Ray-UI_stable`.
+The local Ray-UI installation defaults to `~/Applications/Ray-UI`.
 The shell wrapper fixes common numerical thread settings and selects the
 current checkout's Python source. Set `PYTHON` for another interpreter. This
 benchmark used the preinstalled GraxPy 0.6.3 dependency directory
@@ -73,9 +73,32 @@ grating profile and material flags through Ray-UI preparation. Rayx transports
 the grating field without groove efficiency and the automatic GraxPy solve
 supplies that factor in postprocessing. It uses `graxpy_efficiency=None`
 for automatic detection and leaves numerical controls unset for convergence.
-The default `rayx_prepare="ray-ui"` resolves each RML with a one-ray trace
-before the requested Rayx trace. RayPyNG applies SX700 geometry automatically
-from the RML mount markers. The harness keeps the configured mirror
+The default `rayx_prepare="native"` resolves each RML with the RAYX extension.
+The RAYX worker never launches Ray-UI. To compare three energies per scan,
+run `cdr_smoke.py prepare ROOT` and `cdr_smoke.py reference ROOT` once for
+the development references. Reuse those files with `cdr_smoke.py worker ROOT`
+and `cdr_smoke.py report ROOT`. The worker blocks Ray-UI startup. The CSV
+reports position and axis errors and approximate pointwise 95% intervals
+for centroids and RMS widths in X, Y, DX, DY and energy. Differences are
+normalized by the development RMS. A shape mismatch requires an interval
+outside ±2% with at least 30 effective rays per engine. Inconclusive
+includes sparse or empty output. The focus transmission screen uses survival weights and GraxPy efficiencies.
+It excludes external efficiency curves because the saved development exports
+precede producer post-processing. Raw row counts cannot measure flux. These
+are screening intervals per metric with no multiple-comparison adjustment.
+
+The [targeted recheck](cdr_recheck.csv) supersedes the initial smoke results for
+the sampled points. It uses 20,000 rays per point, RAYX worker seed 8675309
+plus the producer point index, and Ray-UI development. The reference driver
+changes source energy by 1 eV and restores the requested energy before
+tracing once. This refreshes stale legacy premirror coordinates independently
+of RAYX. No RAYX positions are passed to the reference.
+The [five repeats](cdr_repeat.csv) use fresh development traces and worker
+`--seed 389041`. QMAP is excluded. SI5 vertical flux at 300 eV has a wider
+vertical RMS in RAYX on both draws. The development samples contain 108
+and 127 detector rays. The small samples do not establish ±2% agreement.
+
+The harness keeps the configured mirror
 reflectivity policy, including ideal mirrors in RP producers that request it.
 The CDR curves supply absolute grating efficiency. The primary mode assigns
 those curves as grating-specific overrides and records each applied factor; `--mode as-configured` exposes the original curve and automatic API
@@ -172,7 +195,7 @@ done
 Run the same-trace comparison from the repository root with the project environment active.
 
 ```bash
-RAYUI_PATH=~/Applications/Ray-UI_stable PYTHONPATH=src python -m pytest -q tests/manual_tests/parity/test_postprocessing.py
+RAYUI_PATH=~/Applications/Ray-UI PYTHONPATH=src python -m pytest -q tests/manual_tests/parity/test_postprocessing.py
 ```
 
 Set `RAYPYNG_PARITY_BINARY=1` on the same command to compare the binary outgoing rays against the native scalar export. This mode requires Ray-UI's `rawdata` support and fails if an array cannot be read in full.
@@ -186,3 +209,71 @@ With sparse rays, a bin can land exactly at half-height. Decimal rounding in a s
 RayPyNG's horizontal and vertical centers are arithmetic means of ray positions. Ray-UI's histogram center fields describe the binned distribution. Repeat summaries average each round's reported scalar, including its FWHM. The bandwidth-normalized flux columns scale flux by source bandwidth divided by measured FWHM. This gives flux per 0.1% bandwidth when the configured source bandwidth is 0.1% of photon energy. Harmonic flux and diode currents additionally depend on supplied flux and responsivity tables. These quantities have no matching scalar in these comparisons. Use a new simulation name or `force=True` to regenerate saved repeat summaries produced with the previous width calculation.
 
 In the 23-layout run on the local stable Ray-UI installation, 320 of 322 checks passed. Both differences were detector divergence widths from saved AI-XPRESS CSVs. On Si111 in the second hutch, RayPyNG measured 0.014312° vertically and Ray-UI measured 0.015767° (983 rays). On Si311 in the first hutch, the horizontal widths were 0.020238° and 0.020660° respectively (192 rays). Including or excluding bins tied at half-height reproduced both discrepancies. Across three additional traces per affected layout, both divergence widths agreed with Ray-UI on all six binary exports. One of those same traces differed by 14.8% in vertical divergence when read from CSV.
+
+## Normal RayUI 161.1024 CDR comparison
+
+The normal 37-case reference omits the two QMAP configurations in the frozen
+suite. Use a separate output directory from the stable-RayUI experiment.
+The Si(311) second-hutch fixture now matches the normal reference. The old
+copy encoded Si(111) on both crystals.
+
+From the RayPyNG root, build the local RayX CPU candidate with the optional
+Henke preference and run one SI5 point. This leaves installed packages alone.
+
+```bash
+suite=tests/manual_tests/parity
+out="$PWD/$suite/output/normal-rayui"
+cmake -S rayx-python -B "$out/build" -G Ninja \
+  -DPython_EXECUTABLE="$PWD/.venv/bin/python" -DCMAKE_BUILD_TYPE=Release \
+  -DRAYX_PREFER_HENKE=ON -DRAYX_ENABLE_CUDA=OFF -DRAYX_ENABLE_H5=OFF \
+  -DRAYX_ENABLE_OPENMP=OFF -DRAYX_BUILD_RAYX_TESTS=OFF
+cmake --build "$out/build" --target core -j 3
+export PYTHONPATH="$out/build:$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
+.venv/bin/python "$suite/run.py" --engine rayx --mode normal-cdr \
+  --ray-path "$HOME/Applications/Ray-UI" --match si5 --scan horizontal_flux \
+  --index 190 --output "$out/automatic"
+```
+
+The optional build prefers Henke in the covered X-ray range. The default
+build retains Palik priority. When the Henke build is selected, RayPyNG passes
+the same tabulated optical constants to GraxPy for elements with a density,
+atomic weight and covered NFF data. The solver still calculates diffraction
+efficiency independently. Inspect the material names in the efficiency CSV
+and the actual interpolation nodes in the generated Python snippet.
+
+In normal-cdr mode, RayUI uses the producer settings. RayX treats an explicit
+producer efficiency curve as an absolute grating override. The replay uses
+the nearest endpoint outside the curve, matching the original producer's
+NumPy interpolation. The general override API still rejects uncovered points.
+For SI4 6000, the factor above 2000 eV is 0.00032423035 for both phases.
+This reproduces the reference extrapolation and does not establish physical
+efficiency beyond the measured range.
+
+The raw-ray analysis exports RawRayCount (outgoing rows), NumberRaysSurvived
+(pre-correction intensity, preserved for compatibility), and
+EquivalentRaysSurvived (source count times corrected transmission). Compare
+the last value across engines. Start fresh output directories for the changed
+analysis schema. Old repeat totals cannot supply the additional counters.
+
+To compare existing scans, pass the read-only beamline root. Add one
+`--replay` per local scan directory or parent containing complete exports.
+Reduced scans are joined by every input setting. The report includes coverage,
+two comparisons per matched metric, and six-panel plots.
+
+```bash
+.venv/bin/python "$suite/audit_normal.py" "$HOME/projects/BESSYIII/b3-beamlines" \
+  --plots --output "$out/report" --replay "$out/si4" --replay "$out/validated" \
+  --replay "$out/si5/RAYPy_Simulation_vls_refocused_horizontal_rp" \
+  --replay "$out/si5/RAYPy_Simulation_vls_refocused_vertical_rp"
+```
+
+For a single-build comparison, add `--require-replay` and supply only the
+directory of fresh RayX exports. This stops the audit if a configuration
+would fall back to the original RayX scans. Check that every row in
+`coverage.csv` has a matched status and replay source. The audit uses the
+first occurrence when the reference revisits identical input settings.
+It rejects duplicate replay points and ambiguous near matches.
+
+For SI1 resolving power, sample the reference energy and cFactor columns
+together. The reduced local fixture and the normal RayUI export can have
+different energy spacings even when their endpoints agree.
