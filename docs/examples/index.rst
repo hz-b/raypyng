@@ -24,3 +24,4 @@ or table where relevant.
    beamwaist
    inspect
    undulator_flux
+   optimization

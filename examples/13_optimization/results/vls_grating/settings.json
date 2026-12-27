@@ -1,0 +1,17 @@
+{
+  "source": "refocused_vertical.rml",
+  "threads": 6,
+  "final_focus": false,
+  "energy_eV": 1000.0,
+  "energy_spread_eV": 0,
+  "axis": "vertical",
+  "grating": "PG",
+  "slit": "ExitSlit",
+  "slit_um": 30.0,
+  "seed": 42,
+  "rays": 50000,
+  "validation_rays": 100000,
+  "selected_cff": 1.6,
+  "vlsParameter1": 0.000149837419017796,
+  "span": 0.02
+}

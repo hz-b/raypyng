@@ -70,3 +70,6 @@ tests/manual_tests/.heavy_repro/
 
 # Local Finder metadata
 .DS_Store
+
+# Keep fresh runs separate from the published example results.
+examples/13_optimization/runs/

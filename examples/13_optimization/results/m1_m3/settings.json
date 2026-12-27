@@ -1,0 +1,17 @@
+{
+  "source": "delixirs_1200.rml",
+  "span": 0.02,
+  "threads": 6,
+  "response": true,
+  "final_focus": false,
+  "energy_eV": 1000.0,
+  "slit_height_mm": 0.01,
+  "m1": "M1",
+  "m3": "M3",
+  "radius_field": "radius",
+  "slit": "ExitSlit",
+  "seed": 42,
+  "rays": 50000,
+  "validation_rays": 100000,
+  "cff": 2.25
+}

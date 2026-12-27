@@ -409,6 +409,27 @@ class Simulate:
                                   the standard installation paths.
     """
 
+    def tune_double_kb(self, out, **kwargs):
+        """Optimize an existing double KB and return the energy study report path."""
+        from .kb_tune import tune_double_kb
+
+        return tune_double_kb(self.rml, out, **kwargs)
+
+    def tune_vls(self, out, **kwargs):
+        """Run monochromatic VLS and sample focusing scans. Return the Markdown report path."""
+        from .vls_tune import tune_vls
+
+        return tune_vls(self.rml, out, **kwargs)
+
+    def tune_pgm(self, out, **kwargs):
+        """Scan PGM and final focusing optics on a copy of the current RML using native RayX.
+
+        See raypyng.tune_pgm for options. Return the generated Markdown report path.
+        """
+        from .pgm_tune import tune_pgm
+
+        return tune_pgm(self.rml, out, **kwargs)
+
     def __init__(
         self,
         rml=None,

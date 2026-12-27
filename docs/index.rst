@@ -66,6 +66,9 @@ how to read the output.
    tutorial
    examples/index
    how_to
+   tuning/pgm_tune
+   tuning/vls_tune
+   tuning/double_kb
    troubleshooting
    API
    

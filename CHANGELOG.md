@@ -3,6 +3,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [2.0.0rc2] - 27 December 2026
+
+- Added `Simulate.tune_pgm()`, `Simulate.tune_vls()` and `Simulate.tune_double_kb()` for native RayX beamline optimization.
+- Double KB tuning searches aperture position, width and height together. The default minimum distances are 1000 mm from the second mirror to the aperture and 600 mm from the last mirror to the sample. The default flux floor is 10¹⁰ photons/s at each requested energy.
+- Added runnable examples in `examples/13_optimization` with generated Markdown reports, plots and simulation data.
+
 ## [2.0.0rc1] - 26 December 2026
 
 - RayPyNG supports native RayX geometry preparation, selective event recording and CPU worker scheduling with compatible RayX builds.
